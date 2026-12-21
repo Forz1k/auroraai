@@ -1,0 +1,12 @@
+[package]
+publish = false
+name = "aurora-voice"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "aurora-voice-studio"
+path = "src/main.rs"
+
+[dependencies]
+windows = { version = "0.58", features = ["Media_SpeechSynthesis", "Foundation_Collections", "Storage_Streams", "Win32_Media_Audio", "Win32_System_WinRT"] }

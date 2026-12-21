@@ -1,0 +1,101 @@
+/// Input time is measured in 16 kHz samples, including silence.
+pub struct Gate {
+    names: Vec<String>,
+    min_conf: f64,
+    window: u64,
+    deadline: Option<u64>,
+}
+
+impl Gate {
+    pub fn new(name: &str, min_conf: f64, seconds: u32) -> Self {
+        Self {
+            names: vec![name.to_lowercase()],
+            min_conf,
+            window: u64::from(seconds) * 16000,
+            deadline: None,
+        }
+    }
+
+    pub fn add_alias(&mut self, alias: &str) {
+        self.names.push(alias.to_lowercase());
+    }
+
+    pub fn accept<'a>(&mut self, text: &'a str, confidence: f64, now: u64) -> Option<&'a str> {
+        let text = text.trim();
+        let first = text.split_whitespace().next()?;
+        let command = if self.names.contains(&first.to_lowercase()) {
+            if !(self.min_conf..=1.0).contains(&confidence) {
+                self.deadline = None;
+                return None;
+            }
+            &text[first.len()..]
+        } else if self.deadline.is_some_and(|end| now <= end) {
+            text
+        } else {
+            return None;
+        };
+        self.deadline = Some(now.saturating_add(self.window));
+        let command = command.trim();
+        (!command.is_empty()).then_some(command)
+    }
+
+    pub fn active(&self, now: u64) -> bool {
+        self.deadline.is_some_and(|deadline| now <= deadline)
+    }
+}
+
+/// Energy indicator with 100 ms hold for 20 ms frames. Never clips STT input.
+#[derive(Default)]
+pub struct Activity(u8);
+impl Activity {
+    pub fn update(&mut self, frame: &[i16]) -> bool {
+        let energy: u64 = frame.iter().map(|&s| i64::from(s).pow(2) as u64).sum();
+        self.0 = if energy > frame.len() as u64 * 350 * 350 {
+            6
+        } else {
+            self.0.saturating_sub(1)
+        };
+        self.0 > 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_word_only() {
+        let mut gate = Gate::new("Аврора", 0.65, 5);
+        for text in ["аврорами привет", "это аврора", ""] {
+            assert_eq!(gate.accept(text, 1., 0), None);
+        }
+        assert_eq!(gate.accept("аврора привет", 0.64, 1), None);
+        assert_eq!(gate.accept("аврора привет", 0.65, 2), Some("привет"));
+        assert_eq!(gate.accept("ещё", 0., 80002), Some("ещё"));
+        assert_eq!(gate.accept("поздно", 1., 160003), None);
+    }
+    #[test]
+    fn alias_is_opt_in() {
+        let mut gate = Gate::new("аврора", 0.65, 5);
+        assert_eq!(gate.accept("авроры привет", 1., 0), None);
+        gate.add_alias("Авроры");
+        assert_eq!(gate.accept("авроры привет", 0.5, 1), None);
+        assert_eq!(gate.accept("авроры привет", 0.7, 2), Some("привет"));
+        assert_eq!(gate.accept("аврора привет", 0.7, 3), Some("привет"));
+    }
+    #[test]
+    fn separate_wake() {
+        let mut gate = Gate::new("мария", 0.5, 2);
+        assert_eq!(gate.accept("Мария", 1., 1), None);
+        assert_eq!(gate.accept("время", 0., 16001), Some("время"));
+    }
+    #[test]
+    fn silence_and_hold() {
+        let mut a = Activity::default();
+        assert!(!a.update(&[0; 320]));
+        assert!(a.update(&[i16::MIN; 320]));
+        for _ in 0..5 {
+            assert!(a.update(&[0; 320]));
+        }
+        assert!(!a.update(&[0; 320]));
+    }
+}

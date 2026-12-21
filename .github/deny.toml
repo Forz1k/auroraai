@@ -1,0 +1,9 @@
+[licenses]
+allow = [
+  "MIT", "Apache-2.0", "Unicode-3.0", "Zlib", "BSD-2-Clause", "BSD-3-Clause",
+  "ISC", "0BSD", "BSL-1.0", "OFL-1.1", "Ubuntu-font-1.0",
+]
+
+# First-party crates marked publish=false carry no public license decision yet.
+[licenses.private]
+ignore = true
