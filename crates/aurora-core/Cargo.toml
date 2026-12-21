@@ -5,6 +5,6 @@ version="0.1.0"
 edition="2021"
 [dependencies]
 serde_json="1"
-rusqlite={version="0.37",features=["bundled"]}
+rusqlite={version="0.44",features=["bundled"]}
 ureq={version="3",default-features=false}
 windows-sys={version="0.61",features=["Win32_System_SystemInformation","Win32_System_SystemServices"]}
