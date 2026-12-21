@@ -195,7 +195,9 @@ pub fn render(p: &Profile, text: &str) -> io::Result<Arc<[u8]>> {
     Ok(data)
 }
 pub fn play(p: &Profile, text: &str) -> io::Result<()> {
-    let wav = render(p, text)?;
+    play_wave(render(p, text)?)
+}
+fn play_wave(wav: Arc<[u8]>) -> io::Result<()> {
     // SAFETY: system-generated complete RIFF remains live for synchronous playback.
     if unsafe {
         PlaySoundW(
@@ -263,3 +265,5 @@ mod tests {
         assert!(wave[128..].iter().any(|b| *b != 0));
     }
 }
+pub mod disk;
+pub mod service;

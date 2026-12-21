@@ -13,6 +13,8 @@ type Feed = unsafe extern "C" fn(Handle, *const i16, i32) -> i32;
 pub struct Engine {
     rec: Handle,
     model: Handle,
+    reset: Free,
+    grammar: Handle,
     free_rec: Free,
     free_model: Free,
     feed: Feed,
@@ -42,11 +44,15 @@ impl Engine {
             *lib.get::<unsafe extern "C" fn(Handle, f32) -> Handle>(b"vosk_recognizer_new")?;
         let words = *lib.get::<unsafe extern "C" fn(Handle, i32)>(b"vosk_recognizer_set_words")?;
         let free_model: Free = *lib.get(b"vosk_model_free")?;
-        let free_rec = *lib.get(b"vosk_recognizer_free")?;
+        let free_rec: Free = *lib.get(b"vosk_recognizer_free")?;
         let feed = *lib.get(b"vosk_recognizer_accept_waveform_s")?;
         let partial = *lib.get(b"vosk_recognizer_partial_result")?;
         let result = *lib.get(b"vosk_recognizer_result")?;
         let finish = *lib.get(b"vosk_recognizer_final_result")?;
+        let reset = *lib.get(b"vosk_recognizer_reset")?;
+        let new_grammar = *lib.get::<unsafe extern "C" fn(Handle, f32, *const c_char) -> Handle>(
+            b"vosk_recognizer_new_grm",
+        )?;
         let model = new_model(path.as_ptr());
         if model.is_null() {
             return Err("Ошибка загрузки модели".into());
@@ -57,10 +63,20 @@ impl Engine {
             return Err("Ошибка инициализации Vosk".into());
         }
         words(rec, 1);
+        let list = CString::new(r#"["аврора", "[unk]"]"#)?;
+        let grammar = new_grammar(model, 16000., list.as_ptr());
+        if grammar.is_null() {
+            free_rec(rec);
+            free_model(model);
+            return Err("Сбой грамматики".into());
+        }
+        words(grammar, 1);
         Ok(Self {
             rec,
             model,
             free_rec,
+            reset,
+            grammar,
             free_model,
             feed,
             partial,
@@ -68,6 +84,34 @@ impl Engine {
             finish,
             _lib: lib,
         })
+    }
+
+    pub fn reset(&mut self) {
+        unsafe {
+            (self.reset)(self.rec);
+        }
+    }
+    pub fn wake_score(&mut self, samples: &[i16]) -> Result<f64> {
+        if samples.is_empty() {
+            return Ok(0.);
+        }
+        unsafe {
+            (self.reset)(self.grammar);
+            if (self.feed)(self.grammar, samples.as_ptr(), samples.len().try_into()?) < 0 {
+                return Err("Ошибка KWS".into());
+            }
+            let p = (self.finish)(self.grammar);
+            if p.is_null() {
+                return Err("Нет данных KWS".into());
+            }
+            let json: serde_json::Value = serde_json::from_slice(CStr::from_ptr(p).to_bytes())?;
+            let first = &json["result"][0];
+            Ok(if first["word"] == "аврора" {
+                first["conf"].as_f64().unwrap_or_default()
+            } else {
+                0.
+            })
+        }
     }
 
     pub fn push(
@@ -99,6 +143,7 @@ impl Engine {
 impl Drop for Engine {
     fn drop(&mut self) {
         unsafe {
+            (self.free_rec)(self.grammar);
             (self.free_rec)(self.rec);
             (self.free_model)(self.model);
         }

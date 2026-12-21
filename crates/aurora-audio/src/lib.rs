@@ -22,13 +22,13 @@ impl Gate {
 
     pub fn accept<'a>(&mut self, text: &'a str, confidence: f64, now: u64) -> Option<&'a str> {
         let text = text.trim();
-        let first = text.split_whitespace().next()?;
-        let command = if self.names.contains(&first.to_lowercase()) {
+        text.split_whitespace().next()?;
+        let command = if let Some(len) = self.prefix(text) {
             if !(self.min_conf..=1.0).contains(&confidence) {
                 self.deadline = None;
                 return None;
             }
-            &text[first.len()..]
+            &text[len..]
         } else if self.deadline.is_some_and(|end| now <= end) {
             text
         } else {
@@ -37,6 +37,28 @@ impl Gate {
         self.deadline = Some(now.saturating_add(self.window));
         let command = command.trim();
         (!command.is_empty()).then_some(command)
+    }
+
+    pub fn prefix(&self, text: &str) -> Option<usize> {
+        self.names
+            .iter()
+            .filter_map(|name| {
+                let mut rest = text;
+                for expected in name.split_whitespace() {
+                    rest = rest.trim_start();
+                    let word = rest.split_whitespace().next()?;
+                    if word.to_lowercase() != expected {
+                        return None;
+                    }
+                    rest = &rest[word.len()..];
+                }
+                Some(text.len() - rest.len())
+            })
+            .max()
+    }
+
+    pub fn reset(&mut self) {
+        self.deadline = None;
     }
 
     pub fn active(&self, now: u64) -> bool {
@@ -72,6 +94,14 @@ mod tests {
         assert_eq!(gate.accept("аврора привет", 0.65, 2), Some("привет"));
         assert_eq!(gate.accept("ещё", 0., 80002), Some("ещё"));
         assert_eq!(gate.accept("поздно", 1., 160003), None);
+    }
+    #[test]
+    fn longest_phrase_wins() {
+        let mut gate = Gate::new("эй", 0.6, 10);
+        gate.add_alias("эй аврора");
+        assert_eq!(gate.accept("Эй Аврора время", 0.9, 0), Some("время"));
+        gate.reset();
+        assert_eq!(gate.accept("время", 0.9, 1), None);
     }
     #[test]
     fn alias_is_opt_in() {

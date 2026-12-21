@@ -53,6 +53,16 @@ fn export(dir: &Path, p: &Profile) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    match std::env::args().nth(1).as_deref() {
+        Some("--service") => return service::service(false),
+        Some("--render-service") => return service::service(true),
+        Some("--purge") => {
+            return disk::Disk::open(&home()?, 32 << 20)
+                .and_then(|d| d.purge())
+                .map_err(|e| io::Error::other(e.to_string()))
+        }
+        _ => {}
+    }
     let list = voices()?;
     for (i, v) in list.iter().enumerate() {
         println!("{} · {v}", i + 1)

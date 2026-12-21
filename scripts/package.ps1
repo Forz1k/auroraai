@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([string]$ReleaseDir = "$PSScriptRoot/../target/release")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -49,7 +49,7 @@ start "" "%~dp0aurora-desktop.exe"
     $system = & $cli 'система'
     if ($LASTEXITCODE -ne 0 -or $system -notmatch 'ОЗУ') { throw 'Packaged system query failed' }
     if (!(Test-Path -LiteralPath "$env:AURORA_HOME/assistant.db")) { throw 'Missing isolated database' }
-    $zip = Join-Path $dist.FullName 'Aurora-portable.zip'
+    $zip = Join-Path $dist.FullName 'Aurora-portable-V2.zip'
     Copy-Item -LiteralPath "$temp/archive.zip" -Destination $zip -Force
     Get-FileHash -LiteralPath $zip -Algorithm SHA256
 } finally {
