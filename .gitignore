@@ -1,0 +1,10 @@
+/target/
+/dist/
+*.db*
+*.wav
+.env
+*.log
+*.zip
+*.exe
+*.dll
+*.pdb
