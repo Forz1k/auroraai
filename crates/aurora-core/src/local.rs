@@ -1,6 +1,6 @@
 pub mod actions;
-mod process_summary;
 mod memory;
+mod process_summary;
 mod windows;
 use crate::{Result, Source};
 pub use memory::{context, init, remember};

@@ -22,7 +22,9 @@ enum Step {
 
 impl Step {
     fn parse(input: &str) -> Result<Self> {
-        if super::process_summary::requested(input) { return Ok(Self::ProcessSummary); }
+        if super::process_summary::requested(input) {
+            return Ok(Self::ProcessSummary);
+        }
         match parse(input)? {
             Some(Tool::Clock) => Ok(Self::Clock),
             Some(Tool::Date(n)) => Ok(Self::Date(n)),
@@ -44,7 +46,9 @@ impl Step {
             Self::Date(_) => "Дата завтра",
             Self::System => "Загрузка памяти и доступные потоки CPU",
             Self::Cpu => "Текущая нагрузка CPU и память",
-            Self::ProcessSummary => "Системные счётчики процессов Windows и память только текущего процесса Aurora",
+            Self::ProcessSummary => {
+                "Системные счётчики процессов Windows и память только текущего процесса Aurora"
+            }
             Self::Timer(300) => "Создать таймер Aurora на 5 минут",
             Self::Timer(_) => "Создать таймер Aurora на 25 минут",
         }
@@ -86,9 +90,7 @@ fn steps(input: &str, reviewed: bool) -> Result<Vec<Step>> {
         }
         let step = Step::parse(part.trim())?;
         if !reviewed && matches!(step, Step::Timer(_) | Step::ProcessSummary) {
-            return Err(
-                "Для этого шага нужен предпросмотр и подтверждение через /actions".into(),
-            );
+            return Err("Для этого шага нужен предпросмотр и подтверждение через /actions".into());
         }
         list.push(step);
     }
@@ -489,16 +491,25 @@ CREATE TABLE reminders(id INTEGER PRIMARY KEY AUTOINCREMENT,due INTEGER NOT NULL
 
     #[tokio::test]
     async fn summary_has_no_arguments_and_no_read_before_confirmation() {
-        let c=db();let mut s=Session::default();let k=Source::Keyboard;
-        for q in ["сводка процессов 123", "process-summary --pid=123", "process-summary all", "сводка процессов; /open x CONFIRM"] {
-            assert!(call(&mut s,&c,k,&format!("preview {q}")).await.is_err());
+        let c = db();
+        let mut s = Session::default();
+        let k = Source::Keyboard;
+        for q in [
+            "сводка процессов 123",
+            "process-summary --pid=123",
+            "process-summary all",
+            "сводка процессов; /open x CONFIRM",
+        ] {
+            assert!(call(&mut s, &c, k, &format!("preview {q}")).await.is_err());
             assert!(s.preview().is_none());
         }
-        let p=draft(&mut s,&c,"process-summary").await;
+        let p = draft(&mut s, &c, "process-summary").await;
         assert!(p.scope().contains("Windows") && p.scope().contains("только чтение"));
-        call(&mut s,&c,k,&format!("cancel {}",p.ticket)).await.unwrap();
-        assert!(call(&mut s,&c,k,&args(&p)).await.is_err());
-        let j=call(&mut s,&c,k,"journal").await.unwrap();
+        call(&mut s, &c, k, &format!("cancel {}", p.ticket))
+            .await
+            .unwrap();
+        assert!(call(&mut s, &c, k, &args(&p)).await.is_err());
+        let j = call(&mut s, &c, k, "journal").await.unwrap();
         assert!(!j.contains("process_summary begin") && !j.contains("observed"));
     }
     #[tokio::test]
