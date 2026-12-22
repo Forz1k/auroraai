@@ -4,8 +4,8 @@ mod dialogue;
 use dialogue::{extra_settings, Routing, Turn};
 #[path = "desktop/presence.rs"]
 mod presence;
-use presence::{Audio, Checks, Final, Mic, Probe};
 use aurora_core::presence::{Preferences, Style};
+use presence::{Audio, Checks, Final, Mic, Probe};
 #[path = "desktop/vision.rs"]
 mod vision;
 #[path = "desktop/worker.rs"]
@@ -73,7 +73,10 @@ impl Desktop {
         let rt = Runtime::start(move || ctx.request_repaint());
         let saved = Preferences::load();
         let prefs_error = saved.is_err();
-        let prefs = saved.unwrap_or(Preferences { style: Style::Quiet, onboarded: false });
+        let prefs = saved.unwrap_or(Preferences {
+            style: Style::Quiet,
+            onboarded: false,
+        });
         Self {
             vision: Default::default(),
             rt,
@@ -210,12 +213,20 @@ impl Desktop {
         self.error.clear();
         let cmd = q.trim();
         let (verb, arg) = cmd.split_once(' ').unwrap_or((cmd, ""));
-        if src == Source::Keyboard && verb.eq_ignore_ascii_case("/chatgpt")
-            && matches!(arg.split_whitespace().next(), Some("switch" | "logout" | "login" | "add"))
+        if src == Source::Keyboard
+            && verb.eq_ignore_ascii_case("/chatgpt")
+            && matches!(
+                arg.split_whitespace().next(),
+                Some("switch" | "logout" | "login" | "add")
+            )
         {
             self.checks.invalidate_plan();
         }
-        self.checks.start(if src == Source::Keyboard { Probe::command(&q) } else { None });
+        self.checks.start(if src == Source::Keyboard {
+            Probe::command(&q)
+        } else {
+            None
+        });
         let choice = Choice {
             continue_cloud: self.cloud_context,
             registration: self.plan.registration.clone().unwrap_or_default(),
@@ -285,10 +296,21 @@ impl Desktop {
                 }
                 "FINAL" if !self.paused => {
                     self.partial.clear();
-                    match presence::final_event(self.audio.mic, self.prefs.style == Style::Quiet, self.prefs.style == Style::Preview, v) {
+                    match presence::final_event(
+                        self.audio.mic,
+                        self.prefs.style == Style::Quiet,
+                        self.prefs.style == Style::Preview,
+                        v,
+                    ) {
                         Final::Ignore => (),
-                        Final::Stop => { self.stop(); self.clear_preview(); }
-                        Final::Preview(text) => { self.clear_preview(); self.preview_text = text; }
+                        Final::Stop => {
+                            self.stop();
+                            self.clear_preview();
+                        }
+                        Final::Preview(text) => {
+                            self.clear_preview();
+                            self.preview_text = text;
+                        }
                         Final::Speech(text) => self.submit(Source::Speech, text.into()),
                     }
                 }
@@ -326,10 +348,16 @@ impl Desktop {
                     self.local_models = available;
                 }
                 Event::PlanInfo(info) => {
-                    if self.plan.registration != info.registration || self.plan.catalog_matches_registration && !info.catalog_matches_registration {
+                    if self.plan.registration != info.registration
+                        || self.plan.catalog_matches_registration
+                            && !info.catalog_matches_registration
+                    {
                         self.checks.invalidate_plan();
                     }
-                    self.checks.observe(Probe::Registration, usize::from(info.registration.is_some()));
+                    self.checks.observe(
+                        Probe::Registration,
+                        usize::from(info.registration.is_some()),
+                    );
                     if info.catalog_matches_registration {
                         self.checks.observe(Probe::Plan, info.models.len());
                     }
@@ -605,8 +633,15 @@ impl eframe::App for Desktop {
                 if self.prefs.style == Style::Preview {
                     ui.label("Черновик речи · только в ОЗУ, без отправки и истории");
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.preview_text).id(preview_editor).hint_text("Введи или отредактируй локальный черновик").char_limit(presence::PREVIEW_LIMIT));
-                        if ui.button("Стереть").clicked() { self.clear_preview(); }
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.preview_text)
+                                .id(preview_editor)
+                                .hint_text("Введи или отредактируй локальный черновик")
+                                .char_limit(presence::PREVIEW_LIMIT),
+                        );
+                        if ui.button("Стереть").clicked() {
+                            self.clear_preview();
+                        }
                     });
                 }
                 if !self.partial.is_empty() {
@@ -643,11 +678,14 @@ impl eframe::App for Desktop {
                 ui.add_space(9.);
                 ui.horizontal_wrapped(|ui| {
                     if ui
-                        .add_enabled(self.prefs.style != Style::Quiet && !self.onboarding, egui::Button::new(if self.mic.is_some() {
-                            "Выключить микрофон"
-                        } else {
-                            "Слушать «Аврора»"
-                        }))
+                        .add_enabled(
+                            self.prefs.style != Style::Quiet && !self.onboarding,
+                            egui::Button::new(if self.mic.is_some() {
+                                "Выключить микрофон"
+                            } else {
+                                "Слушать «Аврора»"
+                            }),
+                        )
                         .clicked()
                     {
                         if self.mic.is_some() {
@@ -656,7 +694,13 @@ impl eframe::App for Desktop {
                             self.activate(ctx, false)
                         }
                     }
-                    if ui.add_enabled(self.prefs.style != Style::Quiet && !self.onboarding, egui::Checkbox::new(&mut self.voice, "Озвучивать")).changed() && !self.voice
+                    if ui
+                        .add_enabled(
+                            self.prefs.style != Style::Quiet && !self.onboarding,
+                            egui::Checkbox::new(&mut self.voice, "Озвучивать"),
+                        )
+                        .changed()
+                        && !self.voice
                     {
                         self.speaker = None;
                         self.playing = 0;
@@ -740,11 +784,7 @@ impl eframe::App for Desktop {
                     });
                 } else {
                     if let Some(level) = self.audio.level {
-                        ui.add(
-                            egui::ProgressBar::new(level)
-                                .fill(MINT)
-                                .desired_height(4.),
-                        );
+                        ui.add(egui::ProgressBar::new(level).fill(MINT).desired_height(4.));
                     }
                     egui::ScrollArea::vertical()
                         .stick_to_bottom(true)

@@ -229,7 +229,14 @@ pub fn run(mut decoder: Decoder, device: Option<&str>, paused: bool) -> Result<(
             Ok(Some(block)) => {
                 if recovering_packet_loss {
                     // Input really delivered another block; a level is not a lifecycle acknowledgement.
-                    println!("STATUS {}", if decoder.direct { "DIRECT" } else { "LISTENING" });
+                    println!(
+                        "STATUS {}",
+                        if decoder.direct {
+                            "DIRECT"
+                        } else {
+                            "LISTENING"
+                        }
+                    );
                     recovering_packet_loss = false;
                 }
                 decoder.frame(&block)?;

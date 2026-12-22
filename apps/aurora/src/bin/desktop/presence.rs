@@ -23,7 +23,13 @@ impl Mic {
             "PAUSED" => Self::Paused,
             "RETRY" => Self::Retry,
             "ERROR" => Self::Failed,
-            s if s.strip_prefix("LOST ").and_then(|n| n.parse::<u64>().ok()).is_some_and(|n| n > 0) => Self::Lost,
+            s if s
+                .strip_prefix("LOST ")
+                .and_then(|n| n.parse::<u64>().ok())
+                .is_some_and(|n| n > 0) =>
+            {
+                Self::Lost
+            }
             _ => Self::Unknown,
         }
     }
@@ -63,7 +69,10 @@ impl Audio {
     }
 
     pub fn signal(&mut self, raw: &str) {
-        self.level = raw.parse::<f32>().ok().filter(|v| self.mic.capturing() && v.is_finite() && (0.0..=1.0).contains(v));
+        self.level = raw
+            .parse::<f32>()
+            .ok()
+            .filter(|v| self.mic.capturing() && v.is_finite() && (0.0..=1.0).contains(v));
     }
 }
 
@@ -151,8 +160,12 @@ impl Checks {
             Finding::Pending => "идёт проверка…".into(),
             Finding::Unavailable => "проверка не удалась".into(),
             Finding::Cancelled => "проверка отменена".into(),
-            Finding::Observed(0) if p == Probe::Registration => "сохранённой регистрации нет".into(),
-            Finding::Observed(_) if p == Probe::Registration => "сохранённая регистрация найдена".into(),
+            Finding::Observed(0) if p == Probe::Registration => {
+                "сохранённой регистрации нет".into()
+            }
+            Finding::Observed(_) if p == Probe::Registration => {
+                "сохранённая регистрация найдена".into()
+            }
             Finding::Observed(n) => format!("моделей в ответе: {n}"),
         }
     }
@@ -187,7 +200,17 @@ mod tests {
     #[test]
     fn replay_device_loss_and_recovery_without_level_implying_capture() {
         let mut a = Audio::default();
-        for (s, expected) in [("PAUSED", Mic::Paused), ("LISTENING", Mic::Wake), ("ACTIVE", Mic::Active), ("DIRECT", Mic::Direct), ("LOST 2", Mic::Lost), ("RETRY", Mic::Retry), ("DIRECT", Mic::Direct), ("ERROR", Mic::Failed), ("bad", Mic::Unknown)] {
+        for (s, expected) in [
+            ("PAUSED", Mic::Paused),
+            ("LISTENING", Mic::Wake),
+            ("ACTIVE", Mic::Active),
+            ("DIRECT", Mic::Direct),
+            ("LOST 2", Mic::Lost),
+            ("RETRY", Mic::Retry),
+            ("DIRECT", Mic::Direct),
+            ("ERROR", Mic::Failed),
+            ("bad", Mic::Unknown),
+        ] {
             a.state(Mic::status(s));
             a.signal("0.0");
             assert_eq!(a.mic, expected);
@@ -235,7 +258,12 @@ mod tests {
         assert_eq!(Probe::command("/CHATGPT status"), Some(Probe::Registration));
         assert_eq!(Probe::command("/chatgpt models"), Some(Probe::Plan));
         assert_eq!(Probe::command("/ollama"), Some(Probe::Local));
-        for q in ["/cloud hello", "/chatgpt login", "/ollama model-x", "text /ollama models"] {
+        for q in [
+            "/cloud hello",
+            "/chatgpt login",
+            "/ollama model-x",
+            "text /ollama models",
+        ] {
             assert_eq!(Probe::command(q), None);
         }
     }
@@ -243,11 +271,17 @@ mod tests {
     #[test]
     fn preview_never_returns_a_routable_command_or_keyboard_source() {
         for s in ["/cloud test", "/chatgpt login", "/work delete X", "привет"] {
-            assert_eq!(final_event(Mic::Direct, false, true, s), Final::Preview(s.into()));
+            assert_eq!(
+                final_event(Mic::Direct, false, true, s),
+                Final::Preview(s.into())
+            );
             assert_eq!(final_event(Mic::Direct, true, true, s), Final::Ignore);
             assert_eq!(final_event(Mic::Retry, false, false, s), Final::Ignore);
         }
-        assert_eq!(final_event(Mic::Wake, false, false, "время"), Final::Speech("время"));
+        assert_eq!(
+            final_event(Mic::Wake, false, false, "время"),
+            Final::Speech("время")
+        );
         assert_eq!(final_event(Mic::Direct, false, true, "отмена"), Final::Stop);
         match final_event(Mic::Direct, false, true, &"а".repeat(9000)) {
             Final::Preview(text) => assert_eq!(text.chars().count(), PREVIEW_LIMIT),

@@ -88,7 +88,8 @@ impl Store {
         } else {
             "только вход, план недоступен"
         };
-        let catalog_matches_registration = self.catalog_id.as_deref() == Some(&s.client_id) && s.signed_in();
+        let catalog_matches_registration =
+            self.catalog_id.as_deref() == Some(&s.client_id) && s.signed_in();
         Ok(Info {
             registration: Some(s.client_id.clone()),
             catalog_matches_registration,

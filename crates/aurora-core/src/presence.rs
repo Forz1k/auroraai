@@ -41,8 +41,12 @@ const UPSERT: &str = "INSERT INTO prefs(k,v) VALUES('desktop.presence.v5',?1) ON
 impl Preferences {
     // One SQLite value is an atomic snapshot: low bits select style, bit 2 is onboarding.
     fn read(db: &Connection) -> Result<Self> {
-        let v = db.query_row(SELECT, [], |r| r.get::<_, i64>(0)).optional()?;
-        let Some(v) = v else { return Ok(Self::default()) };
+        let v = db
+            .query_row(SELECT, [], |r| r.get::<_, i64>(0))
+            .optional()?;
+        let Some(v) = v else {
+            return Ok(Self::default());
+        };
         let style = match v {
             0 | 4 => Style::Normal,
             1 | 5 => Style::Preview,
@@ -85,7 +89,8 @@ mod tests {
 
     fn db() -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE prefs(k TEXT PRIMARY KEY, v INTEGER NOT NULL)").unwrap();
+        db.execute_batch("CREATE TABLE prefs(k TEXT PRIMARY KEY, v INTEGER NOT NULL)")
+            .unwrap();
         db
     }
 
@@ -100,7 +105,9 @@ mod tests {
                 assert_eq!(Preferences::read(&db).unwrap(), p);
             }
         }
-        let count: i64 = db.query_row("SELECT count(*) FROM prefs", [], |r| r.get(0)).unwrap();
+        let count: i64 = db
+            .query_row("SELECT count(*) FROM prefs", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(count, 1);
     }
 
@@ -112,6 +119,9 @@ mod tests {
         assert!(Preferences::default().write(&db).is_err());
         db.execute_batch("PRAGMA query_only=ON").unwrap();
         assert!(Preferences::default().write(&db).is_err());
-        assert_eq!(db.query_row(SELECT, [], |r| r.get::<_, i64>(0)).unwrap(), 99);
+        assert_eq!(
+            db.query_row(SELECT, [], |r| r.get::<_, i64>(0)).unwrap(),
+            99
+        );
     }
 }
