@@ -45,7 +45,8 @@ pub(crate) fn aggregate_cpu_ticks() -> Option<(u64, u64)> {
     use windows_sys::Win32::System::Threading::GetActiveProcessorGroupCount;
     // SAFETY: this read-only Win32 function takes no arguments or handles.
     (unsafe { GetActiveProcessorGroupCount() } == 1)
-        .then(super::windows::snapshot).and_then(|r| r.ok())
+        .then(super::windows::snapshot)
+        .and_then(|r| r.ok())
 }
 
 /// Basis points, rounded to the nearest 1/100 percentage point. An invalid counter is not zero.
