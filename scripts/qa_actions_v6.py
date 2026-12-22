@@ -179,14 +179,14 @@ class Wiring(unittest.TestCase):
             self.assertNotIn(forbidden, routine)
 
     def test_packaged_candidate_and_archive_identity(self):
-        name = "Aurora-portable-V7.0-game-session.zip"
+        name = "Aurora-portable-V7.1-device-snapshot.zip"
         for path in ["README.md", ".github/workflows/windows.yml", "scripts/package.ps1", "scripts/qa-ocr-hosted.ps1"]:
             self.assertIn(name, (ROOT / path).read_text(encoding="utf-8"))
         package = (ROOT / "scripts/package.ps1").read_text(encoding="utf-8")
         self.assertIn("docs/ACTIONS_V6.md", package)
         self.assertIn("docs/SIWC_HTTP_RECEIPT.md", package)
         self.assertIn("docs/GAME_SESSION_V7.md", package)
-        self.assertIn("candidate='V7.0-game-session'", package)
+        self.assertIn("candidate='V7.1-device-snapshot'", package)
 
 
 class GameWiring(unittest.TestCase):
@@ -199,6 +199,32 @@ class GameWiring(unittest.TestCase):
         self.assertIn("Duration::from_millis(250)", compact)
         self.assertIn("super::process_summary::own_bytes()", compact)
         self.assertIn("ifsource!=Source::Keyboard", compact)
+
+    def test_nvml_export_allowlist_and_loader_policy(self):
+        gpu = (CORE / "local/gpu.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertEqual(set(re.findall(r'sym!\(\s*"(nvml\w+)"', gpu)), {
+            "nvmlInit_v2", "nvmlShutdown", "nvmlDeviceGetCount_v2", "nvmlDeviceGetHandleByIndex_v2",
+            "nvmlDeviceGetUtilizationRates", "nvmlDeviceGetMemoryInfo", "nvmlDeviceGetTemperature",
+        })
+        compact = "".join(gpu.split())
+        self.assertEqual(compact.count("LoadLibraryExW("), 1)
+        self.assertIn("LOAD_LIBRARY_REQUIRE_SIGNED_TARGET|LOAD_LIBRARY_SEARCH_SYSTEM32", compact)
+        self.assertIn("FindActCtxSectionStringW(", compact)
+        self.assertIn("GetModuleFileNameW(", compact)
+        self.assertIn(".share_mode(1)", compact)
+        self.assertIn('sys.join("nvml.dll")', compact)
+        self.assertLess(compact.index("ifredirected(&leaf)"), compact.index("LoadLibraryExW("))
+        for forbidden in ("reqwest", "rusqlite", "std::process", "tokio::", "spawn(", "var_os(", "set_var(", "OpenProcess(", "GetWindowText", "nvidia-smi", "SetDllDirectory", "LoadLibraryW("):
+            self.assertNotIn(forbidden, gpu)
+
+    def test_device_provider_only_at_explicit_framework_capture(self):
+        game = (CORE / "local/game.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertEqual(game.count("gpu::capture()"), 1)
+        self.assertIn("gpu::capture()", game[game.index("fn capture()"):game.index("fn cpu_between")])
+        self.assertEqual("".join(game.split()).count("a.record(now,read())"), 2)
+        docs = (ROOT / "docs/GAME_SESSION_V7.md").read_text(encoding="utf-8")
+        for marker in ["не бюджет DXGI", "не FPS", "Program Files", "REQUIRE_SIGNED_TARGET", "UNAVAILABLE"]:
+            self.assertIn(marker, docs)
 
     def test_game_buttons_cli_and_dispatch_are_local(self):
         desktop = (ROOT / "apps/aurora/src/bin/aurora-desktop.rs").read_text(encoding="utf-8")

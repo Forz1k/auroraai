@@ -698,7 +698,7 @@ impl eframe::App for Desktop {
                 let mut game_cmd=None;
                 let busy=self.busy();
                 egui::Window::new("Игровая диагностика").open(&mut self.game_open).default_width(430.0).vscroll(true).show(ui.ctx(),|ui|{
-                    ui.label("Только ручные снимки ресурсов Windows и Aurora. Игра и настройки ПК не меняются. Никаких данных в чат модели.");
+                    ui.label("Снимок по нажатию: CPU/RAM Windows, память Aurora и показатели одной NVIDIA-карты, если доступны. Это не FPS игры. Данные не отправляются модели.");
                     ui.strong(match self.game_active {Some(true)=>"Сессия активна. Автосбор выключен.",Some(false)=>"Сессия не запущена.",None=>"Состояние не подтверждено. Нажми «Состояние»."});
                     ui.horizontal_wrapped(|ui|{for (name,cmd) in [("Начать","start"),("Снимок","sample"),("Итог","summary"),("Состояние","status"),("Остановить","stop")] {
                         let enabled=match cmd {"status"=>true,"start"=>self.game_active==Some(false),_=>self.game_active==Some(true)};

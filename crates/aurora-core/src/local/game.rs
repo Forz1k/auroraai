@@ -1,4 +1,5 @@
 //! Explicit game-session diagnostics. No named game/process, persistent store or polling.
+use super::gpu;
 use crate::{Result, Source};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -6,7 +7,7 @@ use std::time::{Duration, Instant};
 const CAP: usize = 32;
 const MIN_GAP: Duration = Duration::from_millis(250);
 const MISSING: &str = "UNAVAILABLE";
-const LIMITS: &str = "FPS, GPU, VRAM и показатели самой игры: UNAVAILABLE (источник не подключён).";
+const LIMITS: &str = "FPS и показатели самой игры: UNAVAILABLE (источник не подключён).";
 const HELP: &str = "/game start • sample • summary • status • stop. Только ручные снимки на этом ПК. Ничего в игре не меняется. Последние 32 снимка в ОЗУ до остановки или выхода.";
 
 pub fn is_command(q: &str) -> bool {
@@ -17,6 +18,7 @@ pub fn is_command(q: &str) -> bool {
 
 #[derive(Clone, Copy, Default)]
 struct Readings {
+    gpu: gpu::Sample,
     cpu_ticks: Option<(u64, u64)>, // Win32 idle, kernel (including idle) + user
     physical: Option<(u64, u64)>,  // available, total bytes
     aurora: Option<(u64, u64)>,    // current process only: working set, private commit
@@ -35,6 +37,7 @@ fn capture() -> Readings {
                 .ok()
                 .map(|m| (m.ullAvailPhys, m.ullTotalPhys)),
             aurora: super::process_summary::own_bytes(),
+            gpu: gpu::capture(),
         }
     }
     #[cfg(not(windows))]
@@ -57,7 +60,7 @@ fn cpu_between(before: Option<(u64, u64)>, after: Option<(u64, u64)>) -> Option<
 fn percent(bp: u16) -> String {
     format!("{}.{:02}%", bp / 100, bp % 100)
 }
-fn mib(b: u64) -> String {
+pub(super) fn mib(b: u64) -> String {
     if (1..1024 * 1024).contains(&b) {
         "<1 МиБ".into()
     } else {
@@ -67,7 +70,7 @@ fn mib(b: u64) -> String {
 fn secs(d: Duration) -> String {
     format!("{}.{:03} с", d.as_secs(), d.subsec_millis())
 }
-fn opt<T>(v: Option<T>, fmt: impl FnOnce(T) -> String) -> String {
+pub(super) fn opt<T>(v: Option<T>, fmt: impl FnOnce(T) -> String) -> String {
     v.map(fmt).unwrap_or_else(|| MISSING.into())
 }
 
@@ -77,6 +80,7 @@ struct Row {
     cpu: Option<u16>,
     ram: Option<(u64, u64)>, // used (as total minus available), total
     own: Option<(u64, u64)>,
+    gpu: gpu::Sample,
 }
 impl Row {
     fn show(&self) -> String {
@@ -91,7 +95,7 @@ impl Row {
         let own = opt(self.own, |(ws, private)| {
             format!("{} / {}", mib(ws), mib(private))
         });
-        format!("+{} • CPU всей Windows{interval}: {cpu}\nФизическая RAM Windows (занято / всего): {ram}\nТолько процесс Aurora (рабочий набор / private commit): {own}",secs(self.since))
+        format!("+{} • CPU всей Windows{interval}: {cpu}\nФизическая RAM Windows (занято / всего): {ram}\nТолько процесс Aurora (рабочий набор / private commit): {own}\n{}",secs(self.since),self.gpu.describe())
     }
 }
 struct Active {
@@ -121,6 +125,7 @@ impl Active {
             cpu,
             ram,
             own: r.aurora,
+            gpu: r.gpu,
         });
         self.previous = r.cpu_ticks;
         self.last = now;
@@ -142,7 +147,8 @@ impl Active {
         let cpu = range(self.rows.iter().filter_map(|s| s.cpu), percent);
         let ram = range(self.rows.iter().filter_map(|s| s.ram.map(|r| r.0)), mib);
         let ws = range(self.rows.iter().filter_map(|s| s.own.map(|m| m.0)), mib);
-        format!("Длительность сессии: {}. Всего снимков: {}; в итог вошли последние {}.\nCPU Windows, среднее за каждый интервал, диапазон: {}\nЗанятая физическая RAM Windows: {}\nРабочий набор процесса Aurora: {}\n{}\nЭто выборочные наблюдения, а не измерение FPS или нагрузки игры.",secs(now.saturating_duration_since(self.start)),self.count,self.rows.len(),cpu,ram,ws,LIMITS)
+        let gpu = self.rows.back().map(|r|format!("Последний снимок, +{}: {}",secs(r.since),r.gpu.describe())).unwrap_or_else(||MISSING.into());
+        format!("Длительность сессии: {}. Всего снимков: {}; в итог вошли последние {}.\nCPU Windows, среднее за каждый интервал, диапазон: {}\nЗанятая физическая RAM Windows: {}\nРабочий набор процесса Aurora: {}\n{gpu}\n{}\nЭто выборочные наблюдения, а не измерение FPS или нагрузки игры.",secs(now.saturating_duration_since(self.start)),self.count,self.rows.len(),cpu,ram,ws,LIMITS)
     }
 }
 #[derive(Default)]
@@ -238,6 +244,7 @@ mod tests {
     }
     fn fixed(n: u64) -> Readings {
         Readings {
+            gpu: gpu::Sample::default(),
             cpu_ticks: Some((10 * n, 20 * n)),
             physical: Some((1000, 2048)),
             aurora: Some((1024 * 1024, 2 * 1024 * 1024)),
@@ -279,7 +286,7 @@ mod tests {
             .at(Source::Keyboard, "/game sample", t + MIN_GAP, source)
             .unwrap();
         assert!(
-            next.contains("50.00%") && next.contains("0.250 с") && next.contains("FPS, GPU, VRAM")
+            next.contains("50.00%") && next.contains("0.250 с") && next.contains(LIMITS) && next.contains("VRAM и температура: UNAVAILABLE")
         );
         assert!(s
             .at(Source::Keyboard, "/game summary", t + MIN_GAP, none)
@@ -334,6 +341,20 @@ mod tests {
             .contains("50.00%"));
     }
     #[test]
+    fn device_fields_reach_the_report_and_summary_uses_only_the_latest_actual_read() {
+        let t=Instant::now();
+        let mut s=Session::default();
+        let start=s.at(Source::Keyboard,"/game start",t,||Readings{
+            gpu: gpu::Sample::One {gpu_percent:Some(67),used_total:Some((512<<20,3072<<20)),temperature:Some(55)},..fixed(1)
+        }).unwrap();
+        assert!(start.contains("Устройство NVIDIA целиком") && start.contains("GPU 67%") && start.contains("512 МиБ из 3072 МиБ") && start.contains("55 °C"));
+        let summary=s.at(Source::Keyboard,"/game summary",t,none).unwrap();
+        assert!(summary.contains("Последний снимок, +0.000 с") && summary.contains("GPU 67%") && summary.contains(LIMITS));
+        s.at(Source::Keyboard,"/game sample",t+MIN_GAP,||fixed(2)).unwrap();
+        let summary=s.at(Source::Keyboard,"/game stop",t+MIN_GAP,none).unwrap();
+        assert!(summary.contains("Последний снимок, +0.250 с") && summary.contains("VRAM и температура: UNAVAILABLE") && !summary.contains("67%"));
+    }
+    #[test]
     fn bounded_report_uses_retained_rows_only_and_restart_resets_interval() {
         let t = Instant::now();
         let mut s = Session::default();
@@ -386,7 +407,7 @@ mod tests {
             .aurora
             .expect("current process counters must be readable");
         assert!(ws > 0 && commit > 0);
-        // No FPS/VRAM claim even if the CI agent has a GPU.
+        // No FPS or game-specific claim even if the CI agent has a GPU.
         let mut s = Session::default();
         assert!(s
             .command(Source::Keyboard, "/game start")

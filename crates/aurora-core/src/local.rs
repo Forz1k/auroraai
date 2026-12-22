@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod game;
+mod gpu;
 mod memory;
 mod process_summary;
 mod utility;
