@@ -153,7 +153,7 @@ impl Runtime {
  if source==Source::Keyboard && q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/ollama")){
  let _=out.send(Event::LocalModels(a.model.clone(),a.local_catalog.clone())).await;wake();
  }
- if source==Source::Keyboard && (!matches!(mode,Mode::Local)||q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/chatgpt"))){
+ if source==Source::Keyboard && !q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/personality")) && (!matches!(mode,Mode::Local)||q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/chatgpt"))){
  if let Some(info)=a.plan.as_ref().and_then(|p|p.info().ok()){let _=out.send(Event::PlanInfo(info)).await;wake();}
  }
  result

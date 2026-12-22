@@ -1,4 +1,5 @@
 mod wire;
+use crate::personality::{Personality, TextProvider};
 use crate::{bounded, client, valid_model, Result, Session};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -115,7 +116,7 @@ impl CloudConversation {
         }
     }
 }
-fn payload(model: &str, input: &str, history: &CloudConversation) -> Result<Value> {
+fn payload(model: &str, input: &str, history: &CloudConversation, style:Personality) -> Result<Value> {
     if !valid_model(model) || input.trim().is_empty() || input.len() > 8192 {
         return Err("Некорректная модель или текст");
     }
@@ -126,7 +127,7 @@ fn payload(model: &str, input: &str, history: &CloudConversation) -> Result<Valu
     }
     messages.push(json!({"role":"user","content":input}));
     Ok(
-        json!({"model":model,"store":false,"stream":true,"instructions":"Ты Аврора. Отвечай кратко, на русском. У тебя нет доступа к компьютеру или инструментам. Не утверждай, что выполняла действия.","input":messages}),
+        json!({"model":model,"store":false,"stream":true,"instructions":style.instructions(TextProvider::Plan),"input":messages}),
     )
 }
 #[derive(Default)]
@@ -205,11 +206,19 @@ impl Sse {
         Ok(out)
     }
 }
+/// Existing clients keep the exact pre-personality payload.
 pub async fn stream<F: Future<Output = bool>>(
+    s:&Session,model:&str,q:&str,history:&CloudConversation,emit:impl FnMut(String)->F,
+)->std::result::Result<(),StreamError>{
+    stream_with_style(s,model,q,history,Personality::default(),emit).await
+}
+
+pub async fn stream_with_style<F: Future<Output = bool>>(
     s: &Session,
     model: &str,
     q: &str,
     history: &CloudConversation,
+    style: Personality,
     emit: impl FnMut(String) -> F,
 ) -> std::result::Result<(), StreamError> {
     authorized(s)?;
@@ -217,7 +226,7 @@ pub async fn stream<F: Future<Output = bool>>(
         .post("https://api.openai.com/v1/responses")
         .bearer_auth(&s.access_token)
         .header("Accept", "text/event-stream")
-        .json(&payload(model, q, history)?)
+        .json(&payload(model, q, history,style)?)
         .send()
         .await
         .map_err(|_| "Не удалось подключиться к Responses API")?;
@@ -301,6 +310,21 @@ mod tests {
             .is_err());
     }
     #[test]
+    fn customization_changes_only_instructions_not_input_tools_store_or_stream() {
+        let h=CloudConversation::default();
+        let original=payload("model","typed input",&h,Personality::default()).unwrap();
+        let exact=json!({"model":"model","store":false,"stream":true,"instructions":"Ты Аврора. Отвечай кратко, на русском. У тебя нет доступа к компьютеру или инструментам. Не утверждай, что выполняла действия.","input":[{"role":"user","content":"typed input"}]});
+        assert_eq!(original,exact);
+        for n in 0..24 {
+            let p=Personality::decode(n).unwrap();
+            let next=payload("model","typed input",&h,p).unwrap();
+            let mut expected=exact.clone();
+            expected["instructions"]=json!(p.instructions(TextProvider::Plan));
+            assert_eq!(next,expected);
+        }
+    }
+
+    #[test]
     fn only_listed_and_valid() {
         let c=catalog(br#"{"models":[{"visibility":"internal","slug":"x","display_name":"x"},{"visibility":"list","slug":"a","display_name":"A"},{"visibility":"list","slug":"a","display_name":"A"},{"visibility":"list","slug":"bad/a","display_name":"B"}]}"#).unwrap();
         assert_eq!(c.len(), 1);
@@ -317,7 +341,7 @@ mod tests {
         h.enter(&choice);
         h.remember("never", "send");
         assert_eq!(
-            payload("m", "q", &h).unwrap()["input"]
+            payload("m", "q", &h,Personality::default()).unwrap()["input"]
                 .as_array()
                 .unwrap()
                 .len(),
@@ -328,7 +352,7 @@ mod tests {
         for i in 0..6 {
             h.remember(&i.to_string(), "ok")
         }
-        let p = payload("m", "q", &h).unwrap();
+        let p = payload("m", "q", &h,Personality::default()).unwrap();
         assert_eq!(p["input"].as_array().unwrap().len(), 9);
         assert_eq!(p["input"][0]["content"], "2");
         choice.registration = "B".into();
@@ -353,7 +377,7 @@ mod tests {
     }
     #[test]
     fn request_contract() {
-        let p = payload("gpt-example", "hello", &CloudConversation::default()).unwrap();
+        let p = payload("gpt-example", "hello", &CloudConversation::default(),Personality::default()).unwrap();
         assert_eq!(p["input"], json!([{"role":"user","content":"hello"}]));
         assert_eq!(p["store"], false);
         assert_eq!(p["stream"], true);

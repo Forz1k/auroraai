@@ -342,9 +342,15 @@ impl Store {
         Ok(())
     }
     pub async fn send<F: std::future::Future<Output = bool>>(
+        &mut self, choice:&Choice, q:&str, emit:impl FnMut(String)->F,
+    ) -> Result<()> {
+        self.send_with_style(choice,q,Default::default(),emit).await
+    }
+    pub async fn send_with_style<F: std::future::Future<Output = bool>>(
         &mut self,
         choice: &Choice,
         q: &str,
+        style: aurora_intelligence::personality::Personality,
         mut emit: impl FnMut(String) -> F,
     ) -> Result<()> {
         let (s, rev) = self.ready(Some(&choice.registration)).await?;
@@ -361,7 +367,7 @@ impl Store {
         self.check_rev(&s, rev)?;
         self.history.enter(choice);
         let mut answer = String::new();
-        let r = plan::stream(&s, &choice.model, q, &self.history, |part| {
+        let r = plan::stream_with_style(&s, &choice.model, q, &self.history, style, |part| {
             if choice.continue_cloud && answer.len() < 8192 {
                 answer.extend(part.chars().take(2048));
             }

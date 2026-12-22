@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 #[path = "desktop/dialogue.rs"]
 mod dialogue;
+#[path = "desktop/personality_editor.rs"]
+mod personality_editor;
 use dialogue::{extra_settings, Routing, Turn};
 #[path = "desktop/presence.rs"]
 mod presence;
@@ -32,6 +34,7 @@ const BLUE: C = C::from_rgb(143, 171, 255);
 struct Desktop {
     rt: Runtime,
     vision: vision::Vision,
+    personality_editor: Option<personality_editor::Editor>,
     active: Option<Task>,
     plan: Info,
     settings_job: bool,
@@ -88,6 +91,7 @@ impl Desktop {
         });
         Self {
             vision: Default::default(),
+            personality_editor: None,
             rt,
             active: None,
             plan: Info::default(),
@@ -254,7 +258,8 @@ impl Desktop {
         self.work_job = first.eq_ignore_ascii_case("/work");
         self.settings_job = self.work_job
             || first.eq_ignore_ascii_case("/chatgpt")
-            || first.eq_ignore_ascii_case("/ollama");
+            || first.eq_ignore_ascii_case("/ollama")
+            || first.eq_ignore_ascii_case("/personality");
         if self.work_job {
             self.work_result.clear();
         } else if self.settings_job {
@@ -611,6 +616,9 @@ impl eframe::App for Desktop {
                         self.draft_style = self.prefs.style;
                         self.onboarding = true;
                     }
+                    if ui.button("Стиль ответа").clicked() {
+                        self.personality_editor = Some(personality_editor::Editor::open());
+                    }
                     let mut view = self.view;
                     egui::ComboBox::from_label("Вид").selected_text(view.label()).show_ui(ui,|ui|{
                         for mode in Surface::ALL {
@@ -890,6 +898,9 @@ impl eframe::App for Desktop {
                         });
                 }
             });
+        if self.personality_editor.as_mut().is_some_and(|e| !e.ui(ctx)) {
+            self.personality_editor=None;
+        }
         if self.onboarding {
             egui::Window::new("Как пользоваться Авророй")
                 .collapsible(false)

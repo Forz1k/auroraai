@@ -1,6 +1,7 @@
 //! Text providers only. No shell, browser data, tools, paid API fallback or background consent.
 pub mod auth;
 pub mod plan;
+pub mod personality;
 pub mod vault;
 use serde::{Deserialize, Serialize};
 pub type Result<T> = std::result::Result<T, &'static str>;

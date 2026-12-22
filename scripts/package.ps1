@@ -55,7 +55,7 @@ start "" "%~dp0aurora-desktop.exe"
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source commit' }
     $tree = (git -C $root rev-parse 'HEAD^{tree}').Trim()
     if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source tree' }
-    [ordered]@{candidate='V5.1-presence-views'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
+    [ordered]@{candidate='V5.2-personality'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
     $leaves = @(Get-ChildItem -LiteralPath $stage.FullName -Recurse -File | Sort-Object FullName)
     $leaves | ForEach-Object { $rel=$_.FullName.Substring($stage.FullName.Length + 1).Replace('\','/'); "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel" } | Set-Content -LiteralPath "$($stage.FullName)/SHA256SUMS.txt" -Encoding ascii
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -99,7 +99,17 @@ start "" "%~dp0aurora-desktop.exe"
     $deleted = & $cli '/work delete qa #2 color CONFIRM'
     if ($LASTEXITCODE -ne 0 -or $deleted -notmatch 'Удалено') { throw 'Packaged project memory delete failed' }
     Write-Output 'Extracted CLI: project create, guarded update, scoped export and confirmed delete verified.'
-    $zip = Join-Path $dist.FullName 'Aurora-portable-V5.1-presence-views.zip'
+    # Real extracted CLI, disposable profile, local commands only. No account or model calls.
+    $style = (& $cli '/personality set tutor vy tip' | Out-String)
+    if ($LASTEXITCODE -ne 0 -or $style -notmatch 'С объяснением' -or $style -notmatch 'вы') { throw 'Packaged personality set failed' }
+    $speechStyle = '/personality set business ty off' | & $cli --speech 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0 -or $speechStyle -notmatch 'только с клавиатуры') { throw 'Packaged speech personality gate failed' }
+    $reopened = (& $cli '/personality status' | Out-String)
+    if ($LASTEXITCODE -ne 0 -or $style.Trim() -ne $reopened.Trim()) { throw 'Packaged personality round trip failed' }
+    $reset = (& $cli '/personality reset CONFIRM' | Out-String)
+    if ($LASTEXITCODE -ne 0 -or $reset -notmatch 'Спокойный') { throw 'Packaged personality reset failed' }
+    Write-Output 'Extracted CLI: isolated style selection, reopen and reset verified; no inference.'
+    $zip = Join-Path $dist.FullName 'Aurora-portable-V5.2-personality.zip'
     Copy-Item -LiteralPath "$temp/archive.zip" -Destination $zip -Force
     Get-FileHash -LiteralPath $zip -Algorithm SHA256
 } finally {

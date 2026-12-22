@@ -67,7 +67,7 @@ impl Preferences {
         Ok(())
     }
 
-    fn db(flags: OpenFlags) -> Result<Connection> {
+    pub(crate) fn db(flags: OpenFlags) -> Result<Connection> {
         // Runtime initializes the existing store. Never create or reset a DB just to read presentation settings.
         let db = Connection::open_with_flags(crate::data_dir()?.join("assistant.db"), flags)?;
         db.busy_timeout(Duration::from_millis(80))?;
