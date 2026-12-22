@@ -28,6 +28,14 @@ class DerivedPayload(unittest.TestCase):
         self.assertEqual((self.dest/"AURORA_INSTALLED_V1.id").read_bytes(),payload.MARK)
         for l in (self.dest/"INSTALLED_FILES.sha256").read_text().splitlines():
             h,n=l.split("  ",1);self.assertEqual(h,payload.filehash(self.dest/n))
+    def test_exact_engine_banner_and_refusal_of_ambiguous_evidence(self):
+        from compiler_receipt import BANNER, MAX_LOG, engine_version
+        self.assertEqual(engine_version(b"header\r\n"+BANNER+b"\r\nCompiling...\r\n"),"6.7.1")
+        for log in (b"", b"ISCC.exe 6.7.1", b"Compiler engine version: Inno Setup 0.0.0.0",
+                    BANNER+b"0", BANNER+b" beta", BANNER+b"\n"+BANNER, b" "+BANNER,
+                    BANNER+b"\ncompiler engine version: Inno Setup 6.7.0", b"X"*(MAX_LOG+1)):
+            with self.subTest(length=len(log)):
+                with self.assertRaises(ValueError):engine_version(log)
     def test_outer_digest(self):
         self.prepare();self.archive.write_bytes(self.archive.read_bytes()+b"x");self.reject()
     def test_wrong_source(self):

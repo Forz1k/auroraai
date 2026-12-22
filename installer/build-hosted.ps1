@@ -35,17 +35,26 @@ $compilerSetup=Start-Process -FilePath $vendor -ArgumentList "/CURRENTUSER /VERY
 if($compilerSetup.ExitCode -ne 0){throw "Compiler setup failed: $($compilerSetup.ExitCode)"}
 $iscc=Join-Path $tool 'ISCC.exe'
 if(!(Test-Path -LiteralPath $iscc -PathType Leaf)){throw 'Missing pinned compiler'}
-$vi=(Get-Item -LiteralPath $iscc).VersionInfo
-if($vi.FileMajorPart -ne 6 -or $vi.FileMinorPart -ne 7 -or $vi.FileBuildPart -ne 1){throw "Unexpected compiler $($vi.FileVersion)"}
-& $iscc '/Qp' "/DPayloadDir=$payload" "/DOutputRoot=$out" "$PSScriptRoot/aurora-private.iss"
+# 6.7.1 ISCC.exe may legitimately have a 0.0.0.0 PE resource. ISCC.dpr obtains
+# its actual engine version from ISCmplr.dll and writes a line in non-quiet builds.
+# Check the *same* successful invocation that produced the candidate, not an installed
+# program's registry version, an argument supplied by us, or a separately probed exe.
+$engine=Join-Path $tool 'ISCmplr.dll'
+if(!(Test-Path -LiteralPath $engine -PathType Leaf)){throw 'Missing pinned compiler engine'}
+$compileLog=Join-Path $tmp 'compiler-output.log'
+& $iscc "/DPayloadDir=$payload" "/DOutputRoot=$out" "$PSScriptRoot/aurora-private.iss" > $compileLog
 if($LASTEXITCODE){throw 'ISCC rejected offline candidate'}
+$engineVersion=python "$PSScriptRoot/compiler_receipt.py" $compileLog
+if($LASTEXITCODE -ne 0 -or $engineVersion -cne '6.7.1'){throw 'Missing, unexpected or ambiguous compiler engine version'}
 $exe=Join-Path $out 'Aurora-Private-Setup-V9.0-x64.exe'
 if(!(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'No compiled setup EXE'}
 [ordered]@{
     candidate='V9.0-private-setup';source_commit=$source;source_tree=$tree;portable_sha256=$derived.portable_sha256;
     installed_manifest_sha256=$derived.installed_manifest_sha256;
     setup_sha256=(Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant();setup_bytes=(Get-Item -LiteralPath $exe).Length;
-    compiler_version=$vi.FileVersion;compiler_exe_sha256=(Get-FileHash -LiteralPath $iscc).Hash.ToLowerInvariant();
+    compiler_version=$engineVersion;compiler_version_source='actual_compile_ISDllGetVersion_banner';
+    compiler_engine_sha256=(Get-FileHash -LiteralPath $engine).Hash.ToLowerInvariant();
+    compiler_exe_sha256=(Get-FileHash -LiteralPath $iscc).Hash.ToLowerInvariant();
     compiler_vendor_distribution=$url;compiler_vendor_distribution_sha256=$expected;compiler_vendor_signature_status='Valid';
     compiler_vendor_certificate_thumbprint=$sig.SignerCertificate.Thumbprint;compiler_vendor_certificate_subject=$sig.SignerCertificate.Subject;
     setup_publisher_signature=(Get-AuthenticodeSignature -FilePath $exe).Status.ToString();private_candidate=$true;
