@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod game;
 mod memory;
 mod process_summary;
 mod utility;

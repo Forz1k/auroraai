@@ -21,8 +21,8 @@ jobs:
       - name: Upload verified portable QA candidate (not a release)
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-portable-V6.3-siwc-diagnostics
-          path: dist/Aurora-portable-V6.3-siwc-diagnostics.zip
+          name: Aurora-portable-V7.0-game-session
+          path: dist/Aurora-portable-V7.0-game-session.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 7

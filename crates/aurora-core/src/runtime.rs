@@ -70,6 +70,7 @@ impl Profile {
 }
 #[derive(Debug)]
 pub enum Event {
+    GameState(bool),
     Actions(Option<super::local::actions::Preview>),
     Part(String),
     Done(Result<(), String>),
@@ -151,13 +152,14 @@ impl Runtime {
  let ok=out.send(Event::Part(part)).await.is_ok();
  wake();ok
  }).await.map_err(|e|e.to_string());
+ if source==Source::Keyboard && super::local::game::is_command(&q){let _=out.send(Event::GameState(a.game.active())).await;wake();}
  if source==Source::Keyboard && super::local::actions::is_command(&q){
  let _=out.send(Event::Actions(a.actions.preview())).await;wake();
  }
  if source==Source::Keyboard && q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/ollama")){
  let _=out.send(Event::LocalModels(a.model.clone(),a.local_catalog.clone())).await;wake();
  }
- if source==Source::Keyboard && !super::local::actions::is_command(&q) && !q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/personality")) && (!matches!(mode,Mode::Local)||q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/chatgpt"))){
+ if source==Source::Keyboard && !super::local::game::is_command(&q) && !super::local::actions::is_command(&q) && !q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/personality")) && (!matches!(mode,Mode::Local)||q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/chatgpt"))){
  if let Some(info)=a.plan.as_ref().and_then(|p|p.info().ok()){let _=out.send(Event::PlanInfo(info)).await;wake();}
  }
  result
@@ -190,6 +192,7 @@ impl Runtime {
         mode: Mode,
         background: bool,
     ) -> Result<Task, &'static str> {
+        if background && super::local::game::is_command(&q) {return Err("Игровые измерения требуют ручной команды");}
         if background && super::local::actions::is_command(&q) {
             return Err("План требует явного действия пользователя");
         }
@@ -354,6 +357,24 @@ mod provider_entry_tests {
         }
         events
     }
+    #[test]
+    fn game_session_bypasses_model_events_rejects_background_and_speech() {
+        let rt=Runtime::with(Ok(app()),Arc::new(||{}));
+        let mode=Mode::ChatGpt(crate::Choice{registration:"not-connected".into(),model:"fixture".into(),continue_cloud:true});
+        assert!(rt.submit_routed(Source::Keyboard,"/game start".into(),Profile::Balanced,mode.clone(),true).is_err());
+        let run=|source,q|offline_answer(&rt,source,q,mode.clone());
+        assert!(run(Source::Speech,"/game start").iter().any(|e|matches!(e,Event::Done(Err(_)))));
+        let start=run(Source::Keyboard,"/game start");
+        assert!(start.iter().any(|e|matches!(e,Event::Part(s) if s.starts_with("Сессия начата"))));
+        assert!(start.iter().any(|e|matches!(e,Event::Done(Ok(())))));
+        assert!(start.iter().any(|e|matches!(e,Event::GameState(true))));
+        let report=run(Source::Keyboard,"/game stop");
+        assert!(report.iter().any(|e|matches!(e,Event::Part(s) if s.contains("остановлена"))));
+        assert!(report.iter().any(|e|matches!(e,Event::GameState(false))));
+        assert!(!start.iter().chain(&report).any(|e|matches!(e,Event::Actions(_)|Event::PlanInfo(_)|Event::LocalModels(..))));
+        assert!(run(Source::Keyboard,"/game status").iter().any(|e|matches!(e,Event::Part(s) if s.contains("не запущена"))));
+    }
+
     #[test]
     fn old_plan_local_math_and_privacy_controls_survive() {
         let rt = Runtime::with(Ok(app()), Arc::new(|| {}));

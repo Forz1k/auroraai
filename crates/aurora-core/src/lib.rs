@@ -8,7 +8,7 @@ pub mod personality;
 pub mod presence;
 pub use aurora_intelligence::{Choice, Mode};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub const HELP:&str="Время • Система • Запомни <текст> • Память • Найди <слово> • /forget <номер> CONFIRM • Журнал • Модель • 12 + 5. По умолчанию остальные вопросы получает локальная Ollama. Настройки ChatGPT: /chatgpt status, /chatgpt login, /chatgpt models. Облако принимает только явно введённый текст, не заметки. История по умолчанию выключена. Команды /history 30, /profile ключ=значение, /recall слово, /voice safe. Проектная память: /work help. Стиль ответа: /personality status. Локальные действия: /actions help. Справка по командам — в README.";
+pub const HELP:&str="Время • Система • Запомни <текст> • Память • Найди <слово> • /forget <номер> CONFIRM • Журнал • Модель • 12 + 5. По умолчанию остальные вопросы получает локальная Ollama. Настройки ChatGPT: /chatgpt status, /chatgpt login, /chatgpt models. Облако принимает только явно введённый текст, не заметки. История по умолчанию выключена. Команды /history 30, /profile ключ=значение, /recall слово, /voice safe. Проектная память: /work help. Стиль ответа: /personality status. Локальные действия: /actions help. Ручная игровая диагностика: /game help. Справка по командам — в README.";
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Source {
     Keyboard,
@@ -25,7 +25,7 @@ pub enum Action {
 pub fn allowed(source: Source, action: Action) -> bool {
     source == Source::Keyboard || matches!(action, Action::Read | Action::Chat)
 }
-pub fn system() -> Result<String> {
+fn physical_memory() -> Result<MEMORYSTATUSEX> {
     let mut m = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
@@ -34,6 +34,10 @@ pub fn system() -> Result<String> {
     if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 {
         return Err(std::io::Error::last_os_error().into());
     }
+    Ok(m)
+}
+pub fn system() -> Result<String> {
+    let m=physical_memory()?;
     Ok(format!(
         "ОЗУ занята на {}%. Свободно {:.1} из {:.1} ГиБ. Доступно потоков CPU — {}.",
         m.dwMemoryLoad,
@@ -59,6 +63,7 @@ fn data_dir() -> Result<PathBuf> {
 }
 
 pub struct Assistant {
+    game: local::game::Session,
     actions: local::actions::Session,
     db: Connection,
     model: String,
@@ -99,6 +104,7 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
         db.busy_timeout(Duration::from_millis(80))?;
         local::init(&db)?;
         Ok(Self {
+            game: Default::default(),
             actions: Default::default(),
             endpoint: "http://127.0.0.1:11434/api/chat".into(),
             db,
@@ -114,7 +120,7 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
         q: &str,
         mut emit: impl FnMut(&str) -> bool,
     ) -> Result<()> {
-        if local::actions::is_command(q)
+        if local::game::is_command(q) || local::actions::is_command(q)
             || q.split_whitespace()
                 .next()
                 .is_some_and(|s| s.eq_ignore_ascii_case("/personality"))
@@ -194,6 +200,11 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
         let q = input.trim();
         if q.is_empty() || q.len() > 8192 {
             return Err("Допустимо от 1 до 8192 байт".into());
+        }
+        if local::game::is_command(q) {
+            let report=self.game.command(source,q)?;
+            emit(report).await;
+            return Ok(());
         }
         if local::actions::is_command(q) {
             return self
@@ -547,5 +558,24 @@ mod personality_payload_tests {
             .to_string();
         assert!(err.contains("Голосовой запрос не отправлен"));
         a.ask(Source::Keyboard, "2+2", |_| true).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod game_privacy_tests {
+    use super::*;
+    #[test]
+    fn explicitly_aimed_at_plan_still_local_no_db_writes_or_model_history(){
+        let mut a=Assistant::new(Connection::open_in_memory().unwrap(),"fixture".into()).unwrap();
+        let db_writes=|a:&Assistant|a.db.query_row("SELECT total_changes()",[],|row|row.get::<_,i64>(0)).unwrap();
+        let before=db_writes(&a);
+        let mut out=String::new();
+        for cmd in ["/game start","/game summary","/game stop"]{
+            a.ask_plan("not-real",cmd,|msg|{out.push_str(msg);true}).unwrap();
+        }
+        assert!(out.contains("Сессия начата") && out.contains("Сессия остановлена"));
+        assert!(a.history.iter().all(Vec::is_empty));
+        assert_eq!(before,db_writes(&a));
+        assert!(a.game.command(Source::Keyboard,"/game summary").is_err());
     }
 }
