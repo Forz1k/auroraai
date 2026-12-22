@@ -111,6 +111,11 @@ fn synth(p: Profile, text: String) -> windows::core::Result<Vec<u8>> {
     synth
         .Options()?
         .SetAudioPitch(1. + f64::from(p.pitch) / 100.)?;
+    let text = if synth.Voice()?.Language()?.to_string().split('-').next() == Some("ru") {
+        pronunciation::russian_terms(&text)
+    } else {
+        text
+    };
     let stream = synth
         .SynthesizeTextToStreamAsync(&HSTRING::from(text))?
         .get()?;
@@ -266,4 +271,7 @@ mod tests {
     }
 }
 pub mod disk;
+mod pronunciation;
+mod sentences;
 pub mod service;
+pub mod voice_a_preview;

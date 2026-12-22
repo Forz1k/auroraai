@@ -5,5 +5,10 @@ allow = [
 ]
 
 # First-party crates marked publish=false carry no public license decision yet.
+# Only the Mozilla certificate-root *data* crate in the TLS path.
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
 [licenses.private]
 ignore = true

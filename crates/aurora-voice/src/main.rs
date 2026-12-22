@@ -54,6 +54,22 @@ fn export(dir: &Path, p: &Profile) -> io::Result<()> {
 
 fn main() -> io::Result<()> {
     match std::env::args().nth(1).as_deref() {
+        Some("--voice-a-preview") | Some("--voice-a-verify") => {
+            let args: Vec<_> = std::env::args_os().skip(1).collect();
+            if args.len() != 4 {
+                return Err(io::Error::other(
+                    "Usage: --voice-a-preview DIRECTORY STYLE 01|02|03",
+                ));
+            }
+            let style = args[2].to_str().unwrap_or("");
+            let phrase = args[3].to_str().unwrap_or("");
+            if args[0] == "--voice-a-verify" {
+                voice_a_preview::checked(Path::new(&args[1]), style, phrase)?;
+                println!("VERIFIED_NOT_PLAYED");
+                return Ok(());
+            }
+            return voice_a_preview::play(Path::new(&args[1]), style, phrase);
+        }
         Some("--service") => return service::service(false),
         Some("--render-service") => return service::service(true),
         Some("--purge") => {

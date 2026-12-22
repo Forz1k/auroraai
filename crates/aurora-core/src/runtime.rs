@@ -1,4 +1,4 @@
-use super::{Assistant, Source};
+use super::{Assistant, Mode, Source};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
@@ -72,6 +72,8 @@ impl Profile {
 pub enum Event {
     Part(String),
     Done(Result<(), String>),
+    PlanInfo(super::intelligence::Info),
+    LocalModels(String, Vec<String>),
 }
 pub struct Task {
     pub id: u64,
@@ -90,6 +92,7 @@ impl Drop for Task {
 }
 struct Job {
     q: String,
+    mode: Mode,
     source: Source,
     profile: Profile,
     token: CancellationToken,
@@ -137,16 +140,23 @@ impl Runtime {
  continue},
  Some(job)=l.recv()=>job,
  };
- let Job{source,q,profile,token,out}=job;
+ let Job{source,q,profile,mode,token,out}=job;
  let result=tokio::select!{biased;
  _=stop.cancelled()=>break,
  _=token.cancelled()=>continue,
  result=async{
  let a=assistant.as_mut().map_err(|e|e.clone())?;
- a.request(source,&q,profile,|part|async{
+ let result=a.request(source,&q,profile,&mode,|part|async{
  let ok=out.send(Event::Part(part)).await.is_ok();
  wake();ok
- }).await.map_err(|e|e.to_string())
+ }).await.map_err(|e|e.to_string());
+ if source==Source::Keyboard && q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/ollama")){
+ let _=out.send(Event::LocalModels(a.model.clone(),a.local_catalog.clone())).await;wake();
+ }
+ if source==Source::Keyboard && (!matches!(mode,Mode::Local)||q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/chatgpt"))){
+ if let Some(info)=a.plan.as_ref().and_then(|p|p.info().ok()){let _=out.send(Event::PlanInfo(info)).await;wake();}
+ }
+ result
  }=>result};
  tokio::select!{biased;_=stop.cancelled()=>break,_=token.cancelled()=>{},_=out.send(Event::Done(result))=>wake()}
  }
@@ -166,6 +176,19 @@ impl Runtime {
         profile: Profile,
         background: bool,
     ) -> Result<Task, &'static str> {
+        self.submit_routed(source, q, profile, Mode::Local, background)
+    }
+    pub fn submit_routed(
+        &self,
+        source: Source,
+        q: String,
+        profile: Profile,
+        mode: Mode,
+        background: bool,
+    ) -> Result<Task, &'static str> {
+        if background && !matches!(mode, Mode::Local) {
+            return Err("Фоновые запросы в облако запрещены");
+        }
         static NEXT: AtomicU64 = AtomicU64::new(1);
         if q.len() > 8192 {
             return Err("Слишком длинный запрос");
@@ -174,6 +197,7 @@ impl Runtime {
         let token = self.shutdown.child_token();
         let job = Job {
             q,
+            mode,
             source,
             profile,
             out,
@@ -209,6 +233,20 @@ mod tests {
             app.endpoint = format!("http://{}/", socket.local_addr().unwrap());
             let (sent, ready) = std::sync::mpsc::channel();
             let server = std::thread::spawn(move || {
+                {
+                    let (mut tags, _) = socket.accept().unwrap();
+                    let mut request = [0; 4096];
+                    let n = tags.read(&mut request).unwrap();
+                    assert!(request[..n].starts_with(b"GET /api/tags "));
+                    let body=serde_json::json!({"models":[{"name":"test:latest","size":42,"digest":"a".repeat(64),"details":{"format":"gguf"}}]}).to_string();
+                    write!(
+                        tags,
+                        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .unwrap();
+                }
                 let (mut s, _) = socket.accept().unwrap();
                 s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
                 let mut buf = [0; 4096];
@@ -286,5 +324,72 @@ mod tests {
             .submit(Source::Keyboard, "5 + 6".into(), Profile::Balanced, false)
             .unwrap();
         assert!(matches!(next.events.blocking_recv(),Some(Event::Part(s)) if s=="11"));
+    }
+}
+
+#[cfg(test)]
+mod provider_entry_tests {
+    use super::*;
+    fn app() -> Assistant {
+        Assistant::new(
+            rusqlite::Connection::open_in_memory().unwrap(),
+            "fixture".into(),
+        )
+        .unwrap()
+    }
+    fn offline_answer(rt: &Runtime, source: Source, q: &str, mode: Mode) -> Vec<Event> {
+        let mut t = rt
+            .submit_routed(source, q.into(), Profile::Offline, mode, false)
+            .unwrap();
+        let mut events = vec![];
+        while let Some(e) = t.events.blocking_recv() {
+            events.push(e)
+        }
+        events
+    }
+    #[test]
+    fn old_plan_local_math_and_privacy_controls_survive() {
+        let rt = Runtime::with(Ok(app()), Arc::new(|| {}));
+        let sentinel = Mode::ChatGpt(crate::Choice {
+            continue_cloud: false,
+            registration: "not-connected".into(),
+            model: "fixture".into(),
+        });
+        let old = offline_answer(&rt, Source::Keyboard, "/plan дата; дата", sentinel.clone());
+        assert!(old.iter().any(|e| matches!(e, Event::Done(Ok(())))));
+        let plain = offline_answer(&rt, Source::Keyboard, "17 + 3", sentinel.clone());
+        assert!(plain.iter().any(|e| matches!(e,Event::Part(v) if v=="20")));
+        for (source, q) in [
+            (Source::Speech, "/chatgpt login"),
+            (Source::Keyboard, "/chatgpt login"),
+            (Source::Keyboard, "/cloud test"),
+        ] {
+            let out = offline_answer(&rt, source, q, sentinel.clone());
+            assert!(out.iter().any(|e| matches!(e, Event::Done(Err(_)))));
+        }
+        assert!(rt
+            .submit_routed(
+                Source::Keyboard,
+                "body".into(),
+                Profile::Balanced,
+                sentinel,
+                true
+            )
+            .is_err());
+    }
+    #[test]
+    fn unavailable_credential_store_does_not_break_local_core() {
+        let mut a = app();
+        a.plan = None;
+        let mut s = String::new();
+        a.ask(Source::Keyboard, "2 + 3", |p| {
+            s.push_str(p);
+            true
+        })
+        .unwrap();
+        assert_eq!(s, "5");
+        assert!(a
+            .ask(Source::Keyboard, "/chatgpt status", |_| true)
+            .is_err());
     }
 }

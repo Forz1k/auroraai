@@ -128,6 +128,11 @@ async fn semantic(db: &Connection, q: &str) -> Result<String> {
             text.chars().take(384).collect::<String>()
         )
     }));
+    aurora_intelligence::ollama::require_local(
+        "http://127.0.0.1:11434/api/embed",
+        "nomic-embed-text:latest",
+    )
+    .await?;
     let payload = json!({"model":"nomic-embed-text:latest","input":input,"keep_alive":"1m"});
     let client = reqwest::Client::builder()
         .no_proxy()

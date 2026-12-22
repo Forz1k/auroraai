@@ -10,3 +10,5 @@ windows-sys={version="0.61",features=["Win32_System_SystemInformation","Win32_Sy
 tokio = { version="1", features=["rt","net","macros","time","sync","io-util"] }
 tokio-util="0.7"
 reqwest={version="0.12",default-features=false}
+aurora-intelligence={path="../aurora-intelligence"}
+uuid={version="1",features=["v4"]}

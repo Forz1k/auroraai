@@ -2,8 +2,9 @@
 #[path = "desktop/worker.rs"]
 mod worker;
 use aurora_core::{
+    intelligence::Info,
     runtime::{Event, Profile, Runtime, Task, PROFILES},
-    Source,
+    Choice, Mode, Source,
 };
 use aurora_voice::service::Sentences;
 use eframe::egui::{self, Color32 as C, RichText as T, Vec2};
@@ -19,6 +20,13 @@ const BLUE: C = C::from_rgb(143, 171, 255);
 struct Desktop {
     rt: Runtime,
     active: Option<Task>,
+    plan: Info,
+    settings_job: bool,
+    settings_result: String,
+    plan_mode: u8,
+    plan_model: String,
+    cloud_context: bool,
+    local_models: Vec<String>,
     mic: Option<Worker>,
     speaker: Option<Worker>,
     voice: bool,
@@ -45,6 +53,13 @@ impl Desktop {
         Self {
             rt: Runtime::start(move || ctx.request_repaint()),
             active: None,
+            plan: Info::default(),
+            settings_job: false,
+            settings_result: String::new(),
+            plan_mode: 0,
+            plan_model: String::new(),
+            cloud_context: false,
+            local_models: vec![],
             mic: None,
             speaker: None,
             voice: false,
@@ -126,9 +141,29 @@ impl Desktop {
             self.stop()
         }
         self.error.clear();
-        match self.rt.submit(src, q.clone(), self.profile, false) {
+        let choice = Choice {
+            continue_cloud: self.cloud_context,
+            registration: self.plan.registration.clone().unwrap_or_default(),
+            model: self.plan_model.clone(),
+        };
+        let mode = match self.plan_mode {
+            1 => Mode::Hybrid(choice),
+            2 => Mode::ChatGpt(choice),
+            _ => Mode::Local,
+        };
+        match self
+            .rt
+            .submit_routed(src, q.clone(), self.profile, mode, false)
+        {
             Ok(task) => {
                 self.active = Some(task);
+                self.settings_job = q.split_whitespace().next().is_some_and(|x| {
+                    x.eq_ignore_ascii_case("/chatgpt") || x.eq_ignore_ascii_case("/ollama")
+                });
+                if self.settings_job {
+                    self.settings_result.clear();
+                    return;
+                }
                 if self.log.len() >= 60 {
                     self.log.remove(0);
                 }
@@ -205,6 +240,23 @@ impl Desktop {
                 Err(_) => break,
             };
             match ev {
+                Event::LocalModels(model, available) => {
+                    self.model = model;
+                    self.local_models = available;
+                }
+                Event::PlanInfo(info) => {
+                    if self.plan.registration != info.registration
+                        || !info.models.iter().any(|m| m.slug == self.plan_model)
+                    {
+                        self.plan_mode = 0;
+                        self.plan_model.clear();
+                        self.cloud_context = false;
+                    }
+                    self.plan = info;
+                }
+                Event::Part(s) if self.settings_job => {
+                    self.settings_result.push_str(&s);
+                }
                 Event::Part(s) => {
                     self.log.last_mut().unwrap().1.push_str(&s);
                     if self.voice
@@ -222,6 +274,7 @@ impl Desktop {
                         self.error = e;
                         self.stop()
                     } else if self.voice
+                        && !self.settings_job
                         && !self
                             .log
                             .last()
@@ -352,6 +405,43 @@ impl eframe::App for Desktop {
                         );
                     });
                 });
+                ui.collapsing("Интеллект · локально / ChatGPT",|ui|{
+                    if !self.settings_result.is_empty(){ui.label(&self.settings_result);}
+                    ui.label(if self.plan.label.is_empty(){"Нажмите «Статус», чтобы проверить сохранённый вход."}else{&self.plan.label});
+                    ui.label("Только введённый текст. Заметки, история и микрофон не отправляются. Платного резервного API нет.");
+                    ui.horizontal_wrapped(|ui|{
+                    for(label,command)in [("Статус","status"),("Аккаунты","accounts"),("Continue with ChatGPT","login"),("Добавить аккаунт","add"),("Обновить модели","models"),("Выйти и отозвать доступ","logout CONFIRM")]{
+                      if ui.add_enabled(!self.busy(),egui::Button::new(label)).clicked(){self.submit(Source::Keyboard,format!("/chatgpt {command}"));}
+                    }
+                    if self.plan.limited && ui.button("Снять паузу после лимита").clicked(){self.submit(Source::Keyboard,"/chatgpt resume CONFIRM".into())}
+                    });
+                    if !self.plan.accounts.is_empty(){
+                        let mut pick=None;
+                        egui::ComboBox::from_id_salt("registration").selected_text("Сохранённые регистрации").show_ui(ui,|ui|{
+                         for(id,label)in &self.plan.accounts{if ui.selectable_label(self.plan.registration.as_ref()==Some(id),format!("{} · …{}",label,id.chars().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<String>())).clicked(){pick=Some(id.clone());}}
+                        });
+                        if let Some(id)=pick{self.submit(Source::Keyboard,format!("/chatgpt switch {id}"))}
+                    }
+                    if ui.checkbox(&mut self.cloud_context,"Помнить до 4 реплик этого облачного диалога в ОЗУ").changed() && !self.cloud_context{self.submit(Source::Keyboard,"/chatgpt clear".into());}
+                    ui.horizontal_wrapped(|ui|{
+                      if ui.add_enabled(!self.busy(),egui::Button::new("Модели локальной Ollama")).clicked(){self.submit(Source::Keyboard,"/ollama models".into());}
+                      let mut choice=None;
+                      egui::ComboBox::from_id_salt("local_picker").selected_text(&self.model).show_ui(ui,|ui|{
+                         for name in &self.local_models{if ui.selectable_label(name==&self.model,name).clicked(){choice=Some(name.clone());}}
+                      });
+                      if let Some(name)=choice{self.submit(Source::Keyboard,format!("/ollama {name}"))}
+                    });
+                    egui::ComboBox::from_id_salt("plan_model").selected_text(if self.plan_model.is_empty(){"Выберите модель"}else{&self.plan_model}).show_ui(ui,|ui|{
+                      for model in &self.plan.models{ui.selectable_value(&mut self.plan_model,model.slug.clone(),&model.display_name);}
+                    });
+                    ui.horizontal_wrapped(|ui|{
+                      ui.selectable_value(&mut self.plan_mode,0,"Только локально");
+                      ui.add_enabled_ui(!self.plan_model.is_empty()&&!self.plan.limited,|ui|{
+                        ui.selectable_value(&mut self.plan_mode,1,"Гибрид: только /cloud");
+                        ui.selectable_value(&mut self.plan_mode,2,"Отправлять текст в ChatGPT");
+                      });
+                    });
+                });
                 if !self.alarm.is_empty() {
                     ui.horizontal(|ui| {
                         ui.colored_label(MINT, &self.alarm);
@@ -433,7 +523,11 @@ impl eframe::App for Desktop {
                 .show(ctx, |ui| {
                     ui.style_mut().spacing.item_spacing.y = 10.;
                     ui.label(T::new("ЛОКАЛЬНАЯ МОДЕЛЬ").small().color(MINT));
-                    ui.label(&self.model);
+                    ui.label(if self.plan_mode == 0 {
+                        &self.model
+                    } else {
+                        &self.plan_model
+                    });
                     egui::ComboBox::from_id_salt("mode")
                         .selected_text(format!("{:?}", self.profile))
                         .show_ui(ui, |ui| {

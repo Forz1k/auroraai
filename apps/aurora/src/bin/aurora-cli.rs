@@ -10,6 +10,18 @@ fn main() -> Result<()> {
     let mut app = Assistant::open()?;
     let mut source = Source::Keyboard;
     match arg.as_deref() {
+        Some("--plan") => {
+            let args = std::env::args().skip(2).collect::<Vec<_>>();
+            if args.len() != 2 {
+                return Err("Использование: aurora-cli --plan <модель> <текст>".into());
+            }
+            app.ask_plan(&args[0], &args[1], |s| {
+                print!("{s}");
+                io::stdout().flush().is_ok()
+            })?;
+            println!();
+            return Ok(());
+        }
         Some("--check") => {
             println!("OK · {} · {}", app.model(), aurora_core::system()?);
             return Ok(());
