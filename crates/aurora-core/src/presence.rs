@@ -118,7 +118,10 @@ impl Surface {
     }
 
     fn read(db: &Connection) -> Result<Self> {
-        match db.query_row(SELECT_SURFACE, [], |r| r.get::<_, i64>(0)).optional()? {
+        match db
+            .query_row(SELECT_SURFACE, [], |r| r.get::<_, i64>(0))
+            .optional()?
+        {
             Some(0) | None => Ok(Self::Orb),
             Some(1) => Ok(Self::Wave),
             Some(2) => Ok(Self::Hud),
@@ -189,7 +192,10 @@ mod tests {
     fn v51_presentation_preserves_all_legacy_profiles_in_both_directions() {
         let db = db();
         assert_eq!(Surface::read(&db).unwrap(), Surface::Orb);
-        let mut prefs = Preferences { style: Style::Quiet, onboarded: true };
+        let mut prefs = Preferences {
+            style: Style::Quiet,
+            onboarded: true,
+        };
         prefs.write(&db).unwrap();
         for view in Surface::ALL {
             view.write(&db).unwrap();
@@ -201,18 +207,29 @@ mod tests {
                 assert_eq!(Preferences::read(&db).unwrap(), prefs);
             }
         }
-        assert_eq!(db.query_row("SELECT count(*) FROM prefs", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM prefs", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
     }
 
     #[test]
     fn unknown_surface_never_overwrites_legacy_profile_or_future_layout() {
         let db = db();
-        let p = Preferences { style: Style::Quiet, onboarded: true };
+        let p = Preferences {
+            style: Style::Quiet,
+            onboarded: true,
+        };
         p.write(&db).unwrap();
         db.execute(SAVE_SURFACE, [17]).unwrap();
         assert!(Surface::read(&db).is_err());
         assert!(Surface::Orb.write(&db).is_err());
         assert_eq!(Preferences::read(&db).unwrap(), p);
-        assert_eq!(db.query_row(SELECT_SURFACE, [], |r| r.get::<_, i64>(0)).unwrap(), 17);
+        assert_eq!(
+            db.query_row(SELECT_SURFACE, [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            17
+        );
     }
 }

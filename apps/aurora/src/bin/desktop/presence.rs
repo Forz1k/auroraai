@@ -82,7 +82,6 @@ impl Audio {
             }
             self.peaks.push_back(self.level);
         }
-
     }
 }
 

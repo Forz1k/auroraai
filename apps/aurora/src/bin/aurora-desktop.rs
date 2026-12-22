@@ -7,8 +7,8 @@ mod presence;
 use aurora_core::presence::{Preferences, Style, Surface};
 #[path = "desktop/surface.rs"]
 mod surface;
-use std::sync::mpsc::TryRecvError;
 use presence::{Audio, Checks, Final, Mic, Probe};
+use std::sync::mpsc::TryRecvError;
 #[path = "desktop/vision.rs"]
 mod vision;
 #[path = "desktop/worker.rs"]
@@ -481,7 +481,9 @@ impl Desktop {
         // All normal data/worker/EOF events wake the UI themselves. Only an outstanding
         // echo-safety acknowledgement needs a wall-clock deadline, even when no events arrive.
         if self.paused && !self.echo_pause_ack && !self.queue.is_empty() {
-            ctx.request_repaint_after(Duration::from_secs(2).saturating_sub(self.last_poll.elapsed()));
+            ctx.request_repaint_after(
+                Duration::from_secs(2).saturating_sub(self.last_poll.elapsed()),
+            );
         }
     }
 
@@ -502,12 +504,23 @@ impl Desktop {
         } else {
             last.is_some_and(|t| !t.text.is_empty())
         };
-        let turn_failed = !self.settings_job && last.and_then(Turn::feedback).is_some_and(|(_, failed)| failed);
+        let turn_failed = !self.settings_job
+            && last
+                .and_then(Turn::feedback)
+                .is_some_and(|(_, failed)| failed);
         surface::Snapshot {
-            audio: &self.audio, partial: !self.partial.is_empty(), task: self.active.as_ref().map(|t|t.id),
-            text_received, voice_queued: !self.queue.is_empty(), voice_pending: self.playing>0,
-            voice_enabled:self.voice, failure: self.request_failed || turn_failed || !self.error.is_empty() && self.error != "Остановлено",
-            route:self.plan_mode, models_allowed:self.profile.limits().llm,
+            audio: &self.audio,
+            partial: !self.partial.is_empty(),
+            task: self.active.as_ref().map(|t| t.id),
+            text_received,
+            voice_queued: !self.queue.is_empty(),
+            voice_pending: self.playing > 0,
+            voice_enabled: self.voice,
+            failure: self.request_failed
+                || turn_failed
+                || !self.error.is_empty() && self.error != "Остановлено",
+            route: self.plan_mode,
+            models_allowed: self.profile.limits().llm,
         }
     }
 
@@ -516,13 +529,24 @@ impl Desktop {
             self.error = e.to_string();
         }
     }
-
 }
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll(ctx);
-        let shortcuts = egui::Modifiers { ctrl: true, shift: true, ..Default::default() };
-        for (key, mode) in [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4].into_iter().zip(Surface::ALL) {
+        let shortcuts = egui::Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
+        for (key, mode) in [
+            egui::Key::Num1,
+            egui::Key::Num2,
+            egui::Key::Num3,
+            egui::Key::Num4,
+        ]
+        .into_iter()
+        .zip(Surface::ALL)
+        {
             if ctx.input_mut(|input| input.consume_key(shortcuts, key)) {
                 self.set_view(mode);
             }
@@ -823,7 +847,11 @@ impl eframe::App for Desktop {
                 let tight = self.compact || !self.log.is_empty() || ui.available_height() < 170.0;
                 surface::render(ui, self.view, &self.snapshot(), tight);
                 if self.log.is_empty() {
-                    ui.add_space(if tight { 2.0 } else { ui.available_height().max(0.0) * 0.1 });
+                    ui.add_space(if tight {
+                        2.0
+                    } else {
+                        ui.available_height().max(0.0) * 0.1
+                    });
                     ui.vertical_centered(|ui| {
                         ui.heading(T::new("Чем помочь?").size(28.));
                         ui.add_space(10.);
