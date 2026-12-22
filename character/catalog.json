@@ -1,0 +1,238 @@
+{
+  "emotions": {
+    "neutral": {},
+    "friendly": {
+      "smile": 0.5,
+      "raiseL": 0.18
+    },
+    "happy": {
+      "smile": 0.95,
+      "blinkL": 0.17,
+      "blinkR": 0.17
+    },
+    "joyful": {
+      "smile": 1,
+      "jaw": 0.52,
+      "raiseR": 0.3,
+      "raiseL": 0.3
+    },
+    "thinking": {
+      "raiseR": 0.54,
+      "look": 0.6
+    },
+    "surprised": {
+      "wide": 1,
+      "jaw": 0.86,
+      "round": 0.76,
+      "raiseR": 1,
+      "raiseL": 1
+    },
+    "playful": {
+      "smile": 0.92,
+      "blinkL": 1,
+      "raiseR": 0.5
+    },
+    "confident": {
+      "smile": 0.4,
+      "raiseL": 0.7,
+      "blinkR": 0.2
+    },
+    "concerned": {
+      "sad": 0.8,
+      "raiseR": 0.38,
+      "raiseL": 0.38
+    },
+    "confused": {
+      "round": 0.52,
+      "jaw": 0.25,
+      "raiseL": 0.88,
+      "frown": 0.4
+    },
+    "empathy": {
+      "smile": 0.17,
+      "blinkR": 0.31,
+      "blinkL": 0.31,
+      "raiseR": 0.27
+    },
+    "annoyed": {
+      "frown": 1,
+      "sad": 0.71,
+      "blinkL": 0.25,
+      "blinkR": 0.25
+    },
+    "skeptical": {
+      "raiseR": 1,
+      "blinkL": 0.46,
+      "sad": 0.22
+    },
+    "laughing": {
+      "smile": 1,
+      "jaw": 1,
+      "blinkL": 1,
+      "blinkR": 1
+    },
+    "embarrassed": {
+      "look": 0.73,
+      "smile": 0.35,
+      "blinkL": 0.46,
+      "blinkR": 0.46
+    },
+    "serious": {
+      "frown": 0.58,
+      "sad": 0.16
+    },
+    "wink": {
+      "blinkR": 1,
+      "smile": 0.5
+    }
+  },
+  "poses": {
+    "Стойка": {},
+    "Внимание": {
+      "chest": [
+        6,
+        0,
+        0
+      ],
+      "head": [
+        -3,
+        0,
+        4
+      ]
+    },
+    "Наклон": {
+      "chest": [
+        9,
+        0,
+        0
+      ],
+      "neck": [
+        -5,
+        0,
+        0
+      ]
+    },
+    "Задумчивость": {
+      "head": [
+        -8,
+        16,
+        6
+      ],
+      "elbowR": [
+        -45,
+        0,
+        0
+      ]
+    },
+    "Приветствие": {
+      "armL": [
+        -30,
+        0,
+        42
+      ],
+      "elbowL": [
+        -123,
+        0,
+        -15
+      ]
+    },
+    "Пояснение": {
+      "armR": [
+        -24,
+        0,
+        -21
+      ],
+      "elbowR": [
+        -66,
+        0,
+        0
+      ]
+    },
+    "Чтение": {
+      "head": [
+        14,
+        0,
+        0
+      ],
+      "armL": [
+        -25,
+        0,
+        0
+      ],
+      "armR": [
+        -25,
+        0,
+        0
+      ],
+      "elbowR": [
+        -67,
+        0,
+        0
+      ],
+      "elbowL": [
+        -67,
+        0,
+        0
+      ]
+    },
+    "Поклон": {
+      "chest": [
+        15,
+        0,
+        0
+      ],
+      "spine": [
+        10,
+        0,
+        0
+      ],
+      "head": [
+        8,
+        0,
+        0
+      ]
+    }
+  },
+  "events": {
+    "Idle": [
+      "idle_breathing",
+      "neutral"
+    ],
+    "Listening": [
+      "listen_head_tilt",
+      "friendly"
+    ],
+    "Thinking": [
+      "think_short",
+      "thinking"
+    ],
+    "Generating": [
+      "idle_breathing",
+      "serious"
+    ],
+    "Speaking": [
+      "speak_explain",
+      "friendly"
+    ],
+    "Success": [
+      "reaction_success",
+      "happy"
+    ],
+    "Error": [
+      "reaction_concern",
+      "concerned"
+    ],
+    "Disconnected": [
+      "reaction_concern",
+      "serious"
+    ],
+    "Cancelled": [
+      "idle_breathing",
+      "neutral"
+    ],
+    "Quiet": [
+      "idle_breathing",
+      "neutral"
+    ]
+  }
+}
