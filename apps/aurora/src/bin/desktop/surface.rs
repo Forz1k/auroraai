@@ -132,12 +132,12 @@ pub(super) fn render(ui: &mut egui::Ui, view: Surface, s: &Snapshot<'_>, compact
                 ui.painter().circle_stroke(
                     center,
                     size * 0.42,
-                    Stroke::new(1.0, ink.gamma_multiply(0.5)),
+                    Stroke::new(1.0_f32, ink.gamma_multiply(0.5)),
                 );
                 ui.painter()
                     .circle_filled(center, radius, ink.gamma_multiply(0.19));
                 ui.painter()
-                    .circle_stroke(center, radius, Stroke::new(2.0, ink));
+                    .circle_stroke(center, radius, Stroke::new(2.0_f32, ink));
                 ui.vertical(|ui| {
                     ui.label(RichText::new(phase.label()).color(ink).strong());
                     if !compact {
@@ -164,7 +164,7 @@ pub(super) fn render(ui: &mut egui::Ui, view: Surface, s: &Snapshot<'_>, compact
             let (r, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
             ui.painter().line_segment(
                 [r.left_bottom(), r.right_bottom()],
-                Stroke::new(1.0, Color32::DARK_GRAY),
+                Stroke::new(1.0_f32, Color32::DARK_GRAY),
             );
             let dx = w / 32.0;
             for (i, sample) in s.audio.peaks.iter().rev().enumerate() {
