@@ -45,11 +45,19 @@ impl Worker {
         });
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                // Meter/partial events are data, not a reason to run an animation loop.
+                let meter = line.starts_with("LEVEL ") || line.starts_with("PART ");
                 if tx.send(line).is_err() {
                     break;
                 }
-                ctx.request_repaint();
+                if meter {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(60));
+                } else {
+                    ctx.request_repaint();
+                }
             }
+            // Disconnect follows the final queued record, then wakes an otherwise idle UI.
+            drop(tx);
             ctx.request_repaint()
         });
         Ok(Self {
@@ -61,9 +69,6 @@ impl Worker {
     }
     pub fn send(&self, s: &str) -> bool {
         self.input.try_send(s.into()).is_ok()
-    }
-    pub fn finished(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(None))
     }
 }
 impl Drop for Worker {

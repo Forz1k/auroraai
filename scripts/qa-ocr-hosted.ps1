@@ -44,7 +44,7 @@ try {
     Set-FixtureAcl -Arguments @($engine,'/inheritance:r','/grant:r','*S-1-5-32-544:(OI)(CI)(F)','*S-1-5-18:(OI)(CI)(F)','*S-1-5-32-545:(OI)(CI)(RX)')
     foreach($f in Get-ChildItem -LiteralPath $stage.FullName){Copy-Item -LiteralPath $f.FullName -Destination $engine -Recurse}
     Set-FixtureAcl -Arguments @($engine,'/setowner','*S-1-5-32-544','/T')
-    $zip=Join-Path $root 'dist/Aurora-portable-V5-presence-preview.zip'
+    $zip=Join-Path $root 'dist/Aurora-portable-V5.1-presence-views.zip'
     $app=Join-Path $temp 'app'
     Expand-Archive -LiteralPath $zip -DestinationPath $app
     $cli=Join-Path $app 'aurora-cli.exe'

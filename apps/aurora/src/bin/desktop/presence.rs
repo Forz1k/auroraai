@@ -56,6 +56,8 @@ impl Mic {
 
 #[derive(Default)]
 pub struct Audio {
+    // Recent measured peaks only, never raw samples or transcript.
+    pub peaks: std::collections::VecDeque<Option<f32>>,
     pub mic: Mic,
     pub level: Option<f32>,
 }
@@ -65,14 +67,22 @@ impl Audio {
         self.mic = mic;
         if !mic.capturing() {
             self.level = None;
+            self.peaks.clear();
         }
     }
 
-    pub fn signal(&mut self, raw: &str) {
+    pub fn signal(&mut self, raw: &str, wave_visible: bool) {
         self.level = raw
             .parse::<f32>()
             .ok()
             .filter(|v| self.mic.capturing() && v.is_finite() && (0.0..=1.0).contains(v));
+        if self.mic.capturing() && wave_visible {
+            if self.peaks.len() == 32 {
+                self.peaks.pop_front();
+            }
+            self.peaks.push_back(self.level);
+        }
+
     }
 }
 
@@ -212,14 +222,14 @@ mod tests {
             ("bad", Mic::Unknown),
         ] {
             a.state(Mic::status(s));
-            a.signal("0.0");
+            a.signal("0.0", false);
             assert_eq!(a.mic, expected);
             assert_eq!(a.level, expected.capturing().then_some(0.0));
-            a.signal("NaN");
+            a.signal("NaN", false);
             assert_eq!(a.level, None);
         }
         a.state(Mic::Starting);
-        a.signal("1");
+        a.signal("1", false);
         assert_eq!(a.mic, Mic::Starting);
         assert!(a.level.is_none());
     }

@@ -83,6 +83,66 @@ impl Preferences {
     }
 }
 
+/// Independent from the V5 profile. V5 can still open and edit its own key.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Surface {
+    #[default]
+    Orb,
+    Wave,
+    Hud,
+    Invisible,
+}
+
+const SELECT_SURFACE: &str = "SELECT v FROM prefs WHERE k='desktop.surface.v51'";
+const SAVE_SURFACE: &str = "INSERT INTO prefs(k,v) VALUES('desktop.surface.v51',?1) ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE typeof(prefs.v)='integer' AND prefs.v BETWEEN 0 AND 3";
+
+impl Surface {
+    pub const ALL: [Self; 4] = [Self::Orb, Self::Wave, Self::Hud, Self::Invisible];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Orb => "Orb · сфера",
+            Self::Wave => "Wave · сигнал",
+            Self::Hud => "HUD · показатели",
+            Self::Invisible => "Invisible · без графики",
+        }
+    }
+
+    fn code(self) -> i64 {
+        match self {
+            Self::Orb => 0,
+            Self::Wave => 1,
+            Self::Hud => 2,
+            Self::Invisible => 3,
+        }
+    }
+
+    fn read(db: &Connection) -> Result<Self> {
+        match db.query_row(SELECT_SURFACE, [], |r| r.get::<_, i64>(0)).optional()? {
+            Some(0) | None => Ok(Self::Orb),
+            Some(1) => Ok(Self::Wave),
+            Some(2) => Ok(Self::Hud),
+            Some(3) => Ok(Self::Invisible),
+            _ => Err("Неизвестный формат оформления. Данные не изменены.".into()),
+        }
+    }
+
+    fn write(self, db: &Connection) -> Result<()> {
+        if db.execute(SAVE_SURFACE, [self.code()])? != 1 {
+            return Err("Неизвестная версия оформления не перезаписана".into());
+        }
+        Ok(())
+    }
+
+    pub fn load() -> Result<Self> {
+        Self::read(&Preferences::db(OpenFlags::SQLITE_OPEN_READ_ONLY)?)
+    }
+
+    pub fn save(self) -> Result<()> {
+        self.write(&Preferences::db(OpenFlags::SQLITE_OPEN_READ_WRITE)?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,5 +183,36 @@ mod tests {
             db.query_row(SELECT, [], |r| r.get::<_, i64>(0)).unwrap(),
             99
         );
+    }
+
+    #[test]
+    fn v51_presentation_preserves_all_legacy_profiles_in_both_directions() {
+        let db = db();
+        assert_eq!(Surface::read(&db).unwrap(), Surface::Orb);
+        let mut prefs = Preferences { style: Style::Quiet, onboarded: true };
+        prefs.write(&db).unwrap();
+        for view in Surface::ALL {
+            view.write(&db).unwrap();
+            assert_eq!(Preferences::read(&db).unwrap(), prefs);
+            for style in [Style::Normal, Style::Preview, Style::Quiet] {
+                prefs.style = style;
+                prefs.write(&db).unwrap();
+                assert_eq!(Surface::read(&db).unwrap(), view);
+                assert_eq!(Preferences::read(&db).unwrap(), prefs);
+            }
+        }
+        assert_eq!(db.query_row("SELECT count(*) FROM prefs", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+    }
+
+    #[test]
+    fn unknown_surface_never_overwrites_legacy_profile_or_future_layout() {
+        let db = db();
+        let p = Preferences { style: Style::Quiet, onboarded: true };
+        p.write(&db).unwrap();
+        db.execute(SAVE_SURFACE, [17]).unwrap();
+        assert!(Surface::read(&db).is_err());
+        assert!(Surface::Orb.write(&db).is_err());
+        assert_eq!(Preferences::read(&db).unwrap(), p);
+        assert_eq!(db.query_row(SELECT_SURFACE, [], |r| r.get::<_, i64>(0)).unwrap(), 17);
     }
 }

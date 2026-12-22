@@ -4,7 +4,10 @@ mod dialogue;
 use dialogue::{extra_settings, Routing, Turn};
 #[path = "desktop/presence.rs"]
 mod presence;
-use aurora_core::presence::{Preferences, Style};
+use aurora_core::presence::{Preferences, Style, Surface};
+#[path = "desktop/surface.rs"]
+mod surface;
+use std::sync::mpsc::TryRecvError;
 use presence::{Audio, Checks, Final, Mic, Probe};
 #[path = "desktop/vision.rs"]
 mod vision;
@@ -50,6 +53,9 @@ struct Desktop {
     draft_style: Style,
     onboarding: bool,
     prefs_error: bool,
+    view: Surface,
+    view_error: bool,
+    request_failed: bool,
     checks: Checks,
     preview_text: String,
     partial: String,
@@ -70,7 +76,10 @@ struct Desktop {
 }
 impl Desktop {
     fn new(ctx: egui::Context) -> Self {
-        let rt = Runtime::start(move || ctx.request_repaint());
+        let rt = Runtime::start(move || ctx.request_repaint_after(Duration::from_millis(40)));
+        let saved_view = Surface::load();
+        let view_error = saved_view.is_err();
+        let view = saved_view.unwrap_or(Surface::Invisible);
         let saved = Preferences::load();
         let prefs_error = saved.is_err();
         let prefs = saved.unwrap_or(Preferences {
@@ -100,6 +109,9 @@ impl Desktop {
             draft_style: prefs.style,
             onboarding: !prefs.onboarded,
             prefs_error,
+            view,
+            view_error,
+            request_failed: false,
             prefs,
             checks: Checks::default(),
             preview_text: String::new(),
@@ -211,6 +223,7 @@ impl Desktop {
             self.stop()
         }
         self.error.clear();
+        self.request_failed = false;
         let cmd = q.trim();
         let (verb, arg) = cmd.split_once(' ').unwrap_or((cmd, ""));
         if src == Source::Keyboard
@@ -258,6 +271,7 @@ impl Desktop {
         }
     }
     fn task_failed(&mut self, e: String) {
+        self.request_failed = true;
         self.checks.finish(false);
         if self.work_job {
             self.work_result = e;
@@ -272,17 +286,20 @@ impl Desktop {
         while let Ok(note) = self.rt.alarms.try_recv() {
             self.alarm = note
         }
-        if self.mic.as_mut().is_some_and(Worker::finished) {
-            self.disable();
-            self.audio.state(Mic::Failed);
-            self.error =
-                "Распознавание завершилось. Проверьте модель и устройство, затем включите микрофон."
-                    .into()
-        }
-        while let Some(line) = self.mic.as_ref().and_then(|p| p.lines.try_recv().ok()) {
+        while let Some(worker) = self.mic.as_ref() {
+            let line = match worker.lines.try_recv() {
+                Ok(line) => line,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.disable();
+                    self.audio.state(Mic::Failed);
+                    self.error = "Распознавание завершилось. Проверьте модель и устройство, затем включите микрофон.".into();
+                    break;
+                }
+            };
             let (tag, v) = line.split_once(' ').unwrap_or(("", line.as_str()));
             match tag {
-                "LEVEL" => self.audio.signal(v),
+                "LEVEL" => self.audio.signal(v, self.view == Surface::Wave),
                 "STATUS" => {
                     let mic = Mic::status(v);
                     self.audio.state(mic);
@@ -317,14 +334,19 @@ impl Desktop {
                 _ => (),
             }
         }
-        if self.speaker.as_mut().is_some_and(Worker::finished) {
-            self.speaker = None;
-            self.playing = 0;
-            self.voice = false;
-            self.queue.clear();
-            self.error = "Процесс синтеза остановился".into()
-        }
-        while let Some(line) = self.speaker.as_ref().and_then(|p| p.lines.try_recv().ok()) {
+        while let Some(worker) = self.speaker.as_ref() {
+            let line = match worker.lines.try_recv() {
+                Ok(line) => line,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.speaker = None;
+                    self.playing = 0;
+                    self.voice = false;
+                    self.queue.clear();
+                    self.error = "Процесс синтеза остановился".into();
+                    break;
+                }
+            };
             self.playing = self.playing.saturating_sub(1);
             if line != "DONE" {
                 self.error = "Сбой озвучивания".into()
@@ -421,7 +443,7 @@ impl Desktop {
             }
             if self.paused
                 && !self.echo_pause_ack
-                && self.last_poll.elapsed() > Duration::from_secs(2)
+                && self.last_poll.elapsed() >= Duration::from_secs(2)
             {
                 self.disable();
                 self.error = "Микрофон остановлен для предотвращения эха".into()
@@ -456,26 +478,55 @@ impl Desktop {
         if !self.busy() {
             self.resume()
         }
-        if self.mic.is_some() || self.busy() {
-            ctx.request_repaint_after(Duration::from_millis(45))
+        // All normal data/worker/EOF events wake the UI themselves. Only an outstanding
+        // echo-safety acknowledgement needs a wall-clock deadline, even when no events arrive.
+        if self.paused && !self.echo_pause_ack && !self.queue.is_empty() {
+            ctx.request_repaint_after(Duration::from_secs(2).saturating_sub(self.last_poll.elapsed()));
         }
     }
-    fn ring(&self, ui: &mut egui::Ui, size: f32) {
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
-        let radius = size * (0.29 + 0.12 * self.audio.level.unwrap_or(0.0));
-        for i in 0..26 {
-            let t = i as f32 / 25.;
-            ui.painter().circle_stroke(
-                rect.center() + Vec2::angled(t * 5.9) * size * 0.085,
-                radius + t * size * 0.065,
-                egui::Stroke::new(1.2_f32, C::from_rgb(96, (120. + 110. * t) as u8, 232)),
-            );
+
+    fn set_view(&mut self, view: Surface) {
+        if view != self.view {
+            self.audio.peaks.clear();
+            self.view = view;
+            self.view_error = view.save().is_err();
         }
     }
+
+    fn snapshot(&self) -> surface::Snapshot<'_> {
+        let last = self.log.last();
+        let text_received = if self.work_job {
+            !self.work_result.is_empty()
+        } else if self.settings_job {
+            !self.settings_result.is_empty()
+        } else {
+            last.is_some_and(|t| !t.text.is_empty())
+        };
+        let turn_failed = !self.settings_job && last.and_then(Turn::feedback).is_some_and(|(_, failed)| failed);
+        surface::Snapshot {
+            audio: &self.audio, partial: !self.partial.is_empty(), task: self.active.as_ref().map(|t|t.id),
+            text_received, voice_queued: !self.queue.is_empty(), voice_pending: self.playing>0,
+            voice_enabled:self.voice, failure: self.request_failed || turn_failed || !self.error.is_empty() && self.error != "Остановлено",
+            route:self.plan_mode, models_allowed:self.profile.limits().llm,
+        }
+    }
+
+    fn voice_studio(&mut self) {
+        if let Err(e) = worker::program("aurora-voice-studio.exe").and_then(|mut c| c.spawn()) {
+            self.error = e.to_string();
+        }
+    }
+
 }
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll(ctx);
+        let shortcuts = egui::Modifiers { ctrl: true, shift: true, ..Default::default() };
+        for (key, mode) in [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4].into_iter().zip(Surface::ALL) {
+            if ctx.input_mut(|input| input.consume_key(shortcuts, key)) {
+                self.set_view(mode);
+            }
+        }
         let preview_editor = egui::Id::new("local-preview-v5");
         if self.clear_preview_editor {
             ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(preview_editor));
@@ -501,14 +552,7 @@ impl eframe::App for Desktop {
                 ui.horizontal(|ui| {
                     ui.label(T::new("A U R O R A").strong().size(21.).color(MINT));
                     ui.separator();
-                    let state = if self.playing > 0 {
-                        "Озвучиваю".to_string()
-                    } else if let Some(t) = &self.active {
-                        format!("Запрос №{}", t.id)
-                    } else {
-                        "Готова".into()
-                    };
-                    ui.colored_label(BLUE, state);
+                    ui.colored_label(BLUE, self.snapshot().phase().label());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .button(if self.compact {
@@ -543,6 +587,14 @@ impl eframe::App for Desktop {
                         self.draft_style = self.prefs.style;
                         self.onboarding = true;
                     }
+                    let mut view = self.view;
+                    egui::ComboBox::from_label("Вид").selected_text(view.label()).show_ui(ui,|ui|{
+                        for mode in Surface::ALL {
+                            ui.selectable_value(&mut view,mode,mode.label());
+                        }
+                    }).response.on_hover_text("Ctrl+Shift+1…4 в окне. Меняется только оформление.");
+                    self.set_view(view);
+                    if self.view_error { ui.colored_label(C::LIGHT_RED, "Оформление не прочитано или не сохранено; неизвестные настройки не перезаписаны."); }
                     if self.prefs_error { ui.colored_label(C::LIGHT_RED, "Настройки не прочитаны или не сохранены. Профиль действует в этом окне."); }
                 });
                 ui.collapsing("Распознать текст с изображения · локально",|ui|self.vision.ui(ui));
@@ -755,14 +807,12 @@ impl eframe::App for Desktop {
                         }
                     }
                     if ui.button("Открыть Voice Studio").clicked() {
-                        if let Err(e) =
-                            worker::program("aurora-voice-studio.exe").and_then(|mut c| c.spawn())
-                        {
-                            self.error = e.to_string()
-                        }
+                        self.voice_studio();
                     }
                     if ui.button("Очистить экран").clicked() {
                         self.stop();
+                        self.request_failed = false;
+                        self.error.clear();
                         self.log.clear()
                     }
                 });
@@ -770,10 +820,11 @@ impl eframe::App for Desktop {
         egui::CentralPanel::default()
             .frame(frame())
             .show(ctx, |ui| {
+                let tight = self.compact || !self.log.is_empty() || ui.available_height() < 170.0;
+                surface::render(ui, self.view, &self.snapshot(), tight);
                 if self.log.is_empty() {
-                    ui.add_space(ui.available_height() * 0.1);
+                    ui.add_space(if tight { 2.0 } else { ui.available_height().max(0.0) * 0.1 });
                     ui.vertical_centered(|ui| {
-                        self.ring(ui, if self.compact { 64. } else { 168. });
                         ui.heading(T::new("Чем помочь?").size(28.));
                         ui.add_space(10.);
                         ui.label(
@@ -783,9 +834,6 @@ impl eframe::App for Desktop {
                         );
                     });
                 } else {
-                    if let Some(level) = self.audio.level {
-                        ui.add(egui::ProgressBar::new(level).fill(MINT).desired_height(4.));
-                    }
                     egui::ScrollArea::vertical()
                         .stick_to_bottom(true)
                         .show(ui, |ui| {
@@ -825,6 +873,8 @@ impl eframe::App for Desktop {
                         ui.selectable_value(&mut self.draft_style, style, style.label());
                     }
                     ui.weak("После выбора: F8 для проверки микрофона, Voice Studio для выбора голоса, «Интеллект» для добровольной проверки подключения. Можно оставить всё выключенным.");
+                    if ui.button("Открыть Voice Studio отдельно").clicked() { self.voice_studio(); }
+                    ui.weak("Оформление меняется кнопкой «Вид» и не выдаёт разрешений на микрофон или сеть.");
                     ui.weak(match self.draft_style {
                         Style::Normal => "Локальные голосовые команды после включения микрофона.",
                         Style::Preview => "Речь попадает только в редактируемый черновик в памяти этого окна.",
