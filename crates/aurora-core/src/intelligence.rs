@@ -351,7 +351,7 @@ impl Store {
             .await
     }
     // Both paths retain the identical active-registration, allowed model and quota gates.
-    async fn prepare_send(&mut self,choice:&Choice)->Result<(Session,i64)>{
+    async fn prepare_send(&mut self, choice: &Choice) -> Result<(Session, i64)> {
         let (s, rev) = self.ready(Some(&choice.registration)).await?;
         self.check_rev(&s, rev)?;
         if self.catalog_id.as_ref() != Some(&choice.registration) {
@@ -364,13 +364,20 @@ impl Store {
             return Err("Выберите опубликованную модель активного аккаунта".into());
         }
         self.check_rev(&s, rev)?;
-        Ok((s,rev))
+        Ok((s, rev))
     }
-    pub(crate) async fn check_fixed_stream(&mut self,choice:&Choice)->Result<plan::probe::Receipt>{
-        let (s,rev)=self.prepare_send(choice).await?;
-        let r=plan::probe::check_fixed(&s,&choice.model).await;
-        if r.as_ref().is_err_and(|e|e.pauses_plan()){self.pause(&s,rev)?;}
-        if r.is_ok(){self.check_rev(&s,rev)?;}
+    pub(crate) async fn check_fixed_stream(
+        &mut self,
+        choice: &Choice,
+    ) -> Result<plan::probe::Receipt> {
+        let (s, rev) = self.prepare_send(choice).await?;
+        let r = plan::probe::check_fixed(&s, &choice.model).await;
+        if r.as_ref().is_err_and(|e| e.pauses_plan()) {
+            self.pause(&s, rev)?;
+        }
+        if r.is_ok() {
+            self.check_rev(&s, rev)?;
+        }
         Ok(r?)
     }
     pub async fn send_with_style<F: std::future::Future<Output = bool>>(
@@ -380,7 +387,7 @@ impl Store {
         style: aurora_intelligence::personality::Personality,
         mut emit: impl FnMut(String) -> F,
     ) -> Result<()> {
-        let (s,rev)=self.prepare_send(choice).await?;
+        let (s, rev) = self.prepare_send(choice).await?;
         self.history.enter(choice);
         let mut answer = String::new();
         let r = plan::stream_with_style(&s, &choice.model, q, &self.history, style, |part| {

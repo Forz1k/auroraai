@@ -115,20 +115,41 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
         })
     }
     /// One explicitly selected CLI diagnostic. No user text or conversation is accepted.
-    pub fn check_fixed_stream(&mut self,source:Source,model:&str)->Result<&'static str>{
-        let profile=runtime::Profile::configured();
-        if source!=Source::Keyboard || !profile.limits().llm || !aurora_intelligence::valid_model(model){
-            return Err("Нужны явный ввод с клавиатуры, разрешающий сетевой профиль и корректная модель.".into())
+    pub fn check_fixed_stream(&mut self, source: Source, model: &str) -> Result<&'static str> {
+        let profile = runtime::Profile::configured();
+        if source != Source::Keyboard
+            || !profile.limits().llm
+            || !aurora_intelligence::valid_model(model)
+        {
+            return Err(
+                "Нужны явный ввод с клавиатуры, разрешающий сетевой профиль и корректная модель."
+                    .into(),
+            );
         }
         // A corrupt privacy preference must not enable an otherwise blocked network request.
-        let _=personality::read(&self.db)?;
-        let store=self.plan.as_mut().ok_or("Хранилище подключений недоступно")?;
-        let registration=store.info()?.registration.ok_or("ChatGPT не подключён")?;
-        let mode=Mode::ChatGpt(Choice{model:model.to_string(),registration,continue_cloud:false});
-        let aurora_intelligence::Route::Plan(choice)=aurora_intelligence::route(&mode,!profile.limits().llm,source==Source::Keyboard,true)? else{
-            return Err("План недоступен; другой маршрут не используется.".into())
+        let _ = personality::read(&self.db)?;
+        let store = self
+            .plan
+            .as_mut()
+            .ok_or("Хранилище подключений недоступно")?;
+        let registration = store.info()?.registration.ok_or("ChatGPT не подключён")?;
+        let mode = Mode::ChatGpt(Choice {
+            model: model.to_string(),
+            registration,
+            continue_cloud: false,
+        });
+        let aurora_intelligence::Route::Plan(choice) = aurora_intelligence::route(
+            &mode,
+            !profile.limits().llm,
+            source == Source::Keyboard,
+            true,
+        )?
+        else {
+            return Err("План недоступен; другой маршрут не используется.".into());
         };
-        let rt=tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
         Ok(rt.block_on(store.check_fixed_stream(&choice))?.label())
     }
     pub fn ask_plan(
@@ -607,14 +628,20 @@ mod game_privacy_tests {
 }
 
 #[cfg(test)]
-mod fixed_stream_tests{
+mod fixed_stream_tests {
     use super::*;
     #[test]
-    fn diagnostic_denies_speech_invalid_model_and_unconnected_account_locally(){
-        let mut a=Assistant::new(Connection::open_in_memory().unwrap(),"fixture".into()).unwrap();
-        assert!(a.check_fixed_stream(Source::Speech,"fixture").is_err());
-        assert!(a.check_fixed_stream(Source::Keyboard,"invalid model").is_err());
-        let err=a.check_fixed_stream(Source::Keyboard,"gpt-fixture").unwrap_err().to_string();
+    fn diagnostic_denies_speech_invalid_model_and_unconnected_account_locally() {
+        let mut a =
+            Assistant::new(Connection::open_in_memory().unwrap(), "fixture".into()).unwrap();
+        assert!(a.check_fixed_stream(Source::Speech, "fixture").is_err());
+        assert!(a
+            .check_fixed_stream(Source::Keyboard, "invalid model")
+            .is_err());
+        let err = a
+            .check_fixed_stream(Source::Keyboard, "gpt-fixture")
+            .unwrap_err()
+            .to_string();
         assert!(!err.is_empty() && !err.contains("AURORA_QA_OK"));
         assert!(a.history.iter().all(Vec::is_empty));
     }

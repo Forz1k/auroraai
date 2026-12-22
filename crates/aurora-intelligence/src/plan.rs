@@ -1,6 +1,6 @@
 pub mod probe;
 mod wire;
-const ENDPOINT:&str="https://api.openai.com/v1/responses";
+const ENDPOINT: &str = "https://api.openai.com/v1/responses";
 use crate::personality::{Personality, TextProvider};
 use crate::{bounded, client, valid_model, Result, Session};
 use serde::Deserialize;
@@ -480,8 +480,11 @@ mod transport_tests {
     }
     #[tokio::test]
     async fn normal_chat_also_rejects_joined_content_type_after_parameters() {
-        for mime in ["text/event-stream; charset=utf-8, text/html","Text/Event-Stream; Charset=UTF-8, text/event-stream"]{
-            let (r,emitted)=run(200,&[mime],"",RAW).await;
+        for mime in [
+            "text/event-stream; charset=utf-8, text/html",
+            "Text/Event-Stream; Charset=UTF-8, text/event-stream",
+        ] {
+            let (r, emitted) = run(200, &[mime], "", RAW).await;
             assert!(emitted.is_empty() && r.unwrap_err().to_string().contains("неоднозначный"));
         }
     }
