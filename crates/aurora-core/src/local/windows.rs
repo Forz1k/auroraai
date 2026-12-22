@@ -1,4 +1,5 @@
 use crate::Result;
+use super::utility::{self, App, Observed};
 use std::{os::windows::fs::MetadataExt, path::PathBuf, process::Command, time::Duration};
 use windows_sys::Win32::{
     Foundation::FILETIME,
@@ -6,11 +7,6 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::*,
 };
 
-#[derive(Debug, Clone, Copy)]
-pub enum App {
-    Notepad,
-    Calculator,
-}
 #[derive(Debug, Clone, Copy)]
 pub enum Media {
     Louder,
@@ -21,7 +17,7 @@ pub enum Media {
     Previous,
 }
 
-fn system_dir() -> Result<PathBuf> {
+pub(super) fn system_dir() -> Result<PathBuf> {
     let mut buf = [0u16; 512];
     // SAFETY: the buffer lives across this synchronous call, size is in UTF-16 units.
     let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
@@ -82,14 +78,9 @@ pub fn search(query: String) -> Result<String> {
         names.join("\n")
     })
 }
-pub fn launch(app: App, file: Option<&str>) -> Result<String> {
-    let mut cmd = Command::new(system_dir()?.join(match app {
-        App::Notepad => "notepad.exe",
-        App::Calculator => "calc.exe",
-    }));
-    if let Some(name) = file {
-        cmd.arg(validate_file(&path_root()?, name)?);
-    }
+pub fn open_text(name:&str) -> Result<String> {
+    let mut cmd=utility::app_command(App::Notepad)?;
+    cmd.arg(validate_file(&path_root()?,name)?);
     spawn(cmd)
 }
 pub fn folder() -> Result<String> {
@@ -102,10 +93,12 @@ pub fn folder() -> Result<String> {
     cmd.arg(path_root()?);
     spawn(cmd)
 }
-fn spawn(mut cmd: Command) -> Result<String> {
-    let mut child = cmd.spawn()?;
-    if child.try_wait()?.is_some_and(|s| !s.success()) {
-        return Err("Приложение завершилось с ошибкой".into());
+fn spawn(cmd: Command) -> Result<String> {
+    let (child,state)=utility::spawn_once(cmd)?;
+    match state {
+        Observed::ExitedError=>return Err("Приложение завершилось с ошибкой".into()),
+        Observed::UnknownAfterSpawn=>return Err("Процесс создан, но его состояние недоступно".into()),
+        _=>()
     }
     Ok(format!(
         "Создан процесс PID {}. Открытие окна не подтверждено.",

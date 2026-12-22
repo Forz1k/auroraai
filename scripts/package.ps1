@@ -55,7 +55,7 @@ start "" "%~dp0aurora-desktop.exe"
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source commit' }
     $tree = (git -C $root rev-parse 'HEAD^{tree}').Trim()
     if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source tree' }
-    [ordered]@{candidate='V6.1-process-summary'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
+    [ordered]@{candidate='V6.2-reviewed-utilities'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
     $leaves = @(Get-ChildItem -LiteralPath $stage.FullName -Recurse -File | Sort-Object FullName)
     $leaves | ForEach-Object { $rel=$_.FullName.Substring($stage.FullName.Length + 1).Replace('\','/'); "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel" } | Set-Content -LiteralPath "$($stage.FullName)/SHA256SUMS.txt" -Encoding ascii
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -131,7 +131,15 @@ start "" "%~dp0aurora-desktop.exe"
     if ($LASTEXITCODE -ne 0 -or $summaryPreview -notmatch 'только чтение' -or $summaryPreview -notmatch 'только текущего процесса Aurora' -or $summaryPreview -match 'private commit') { throw 'Packaged process summary preview failed or collected early' }
     $summaryHint = (& $cli 'сводка процессов' | Out-String)
     if ($LASTEXITCODE -ne 0 -or $summaryHint -notmatch 'Сводка не собрана' -or $summaryHint -match 'private commit') { throw 'Unreviewed process summary executed' }
-    $zip = Join-Path $dist.FullName 'Aurora-portable-V6.1-process-summary.zip'
+    # Do not open a Windows utility in hosted package QA. Real path checks
+    # and controlled handoff outcomes are covered separately in Rust tests.
+    $utilityPreview = (& $cli --plan disconnected-fixture '/actions preview дата; запусти калькулятор' | Out-String)
+    if ($LASTEXITCODE -ne 0 -or $utilityPreview -notmatch 'без аргументов' -or $utilityPreview -notmatch 'окно не проверяется' -or $utilityPreview -match 'Windows создала процесс') { throw 'Packaged utility preview or isolation failed' }
+    $legacyLaunch = (& $cli --plan disconnected-fixture 'запусти блокнот CONFIRM' | Out-String)
+    if ($LASTEXITCODE -ne 0 -or $legacyLaunch -notmatch 'Ничего не запущено' -or $legacyLaunch -notmatch '/actions preview запусти блокнот') { throw 'Legacy shortcut bypassed review' }
+    $utilitySpeech = 'запусти калькулятор CONFIRM' | & $cli --speech 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0 -or $utilitySpeech -notmatch 'Недоступно голосом') { throw 'Legacy utility speech gate failed' }
+    $zip = Join-Path $dist.FullName 'Aurora-portable-V6.2-reviewed-utilities.zip'
     Copy-Item -LiteralPath "$temp/archive.zip" -Destination $zip -Force
     Get-FileHash -LiteralPath $zip -Algorithm SHA256
 } finally {

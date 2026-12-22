@@ -1,6 +1,7 @@
 //! User-created action plans. The engine is owned by one Assistant session;
 //! IPC, models, documents and speech are not plan constructors or approvers.
 use super::{audit, execute, parse, Tool};
+use super::utility::{self, App,Handoff};
 use crate::{Result, Source};
 use rusqlite::{params, Connection};
 use std::time::{Duration, Instant};
@@ -17,11 +18,16 @@ enum Step {
     System,
     Cpu,
     ProcessSummary,
+    Utility(App),
     Timer(i64),
 }
 
 impl Step {
     fn parse(input: &str) -> Result<Self> {
+        if let Some((_,noun))=input.split_once(' ').filter(|(verb,_)|verb.to_lowercase()=="запусти") {
+            let app=App::from_noun(noun).ok_or("Можно выбрать только Блокнот или Калькулятор, без аргументов и без CONFIRM в тексте шага.")?;
+            return Ok(Self::Utility(app));
+        }
         if super::process_summary::requested(input) {
             return Ok(Self::ProcessSummary);
         }
@@ -34,12 +40,14 @@ impl Step {
                 Ok(Self::Timer(s))
             }
             _ => Err(
-                "Шаг не разрешён. Выбери дату, систему, нагрузку, сводку процессов или таймер на 5/25 минут.".into(),
+                "Шаг не разрешён. Выбери сведения, запуск Блокнота/Калькулятора или таймер на 5/25 минут.".into(),
             ),
         }
     }
     fn label(self) -> &'static str {
         match self {
+            Self::Utility(App::Notepad)=>"Передать Windows запрос на запуск Блокнота без файлов",
+            Self::Utility(App::Calculator)=>"Передать Windows запрос на запуск Калькулятора без аргументов",
             Self::Clock => "Местное время",
             Self::Date(0) => "Дата сегодня",
             Self::Date(-1) => "Дата вчера",
@@ -55,6 +63,8 @@ impl Step {
     }
     fn kind(self) -> &'static str {
         match self {
+            Self::Utility(App::Notepad)=>"notepad",
+            Self::Utility(App::Calculator)=>"calculator",
             Self::Clock => "clock",
             Self::Date(_) => "date",
             Self::System => "system",
@@ -69,7 +79,7 @@ impl Step {
             Self::Date(n) => Tool::Date(n),
             Self::System => Tool::System,
             Self::Cpu => Tool::Load,
-            Self::Timer(_) | Self::ProcessSummary => return None,
+            Self::Timer(_) | Self::ProcessSummary | Self::Utility(_) => return None,
         })
     }
 }
@@ -85,11 +95,11 @@ fn steps(input: &str, reviewed: bool) -> Result<Vec<Step>> {
         if list.len() == MAX_STEPS {
             return Err("Не больше шести шагов".into());
         }
-        if list.last().is_some_and(|s| matches!(s, Step::Timer(_))) {
-            return Err("Таймер разрешён только последним шагом".into());
+        if list.last().is_some_and(|s| matches!(s, Step::Timer(_) | Step::Utility(_))) {
+            return Err("Таймер или запуск программы разрешён только один раз и только последним шагом".into());
         }
         let step = Step::parse(part.trim())?;
-        if !reviewed && matches!(step, Step::Timer(_) | Step::ProcessSummary) {
+        if !reviewed && matches!(step, Step::Timer(_) | Step::ProcessSummary | Step::Utility(_)) {
             return Err("Для этого шага нужен предпросмотр и подтверждение через /actions".into());
         }
         list.push(step);
@@ -133,6 +143,8 @@ impl Preview {
             .map(|(i, s)| {
                 let effect = if matches!(s, Step::Timer(_)) {
                     "изменит только таймер Aurora"
+                } else if matches!(s,Step::Utility(_)) {
+                    "одна попытка открыть программу; окно не проверяется, закрывать её нужно вручную"
                 } else {
                     "только чтение"
                 };
@@ -182,8 +194,15 @@ impl Session {
         db: &Connection,
         source: Source,
         input: &str,
-        mut emit: impl FnMut(String) -> F,
+        cancel: Option<&tokio_util::sync::CancellationToken>,
+        emit: impl FnMut(String) -> F,
     ) -> Result<()> {
+        self.command_with(db,source,input,emit,|app,until|utility::launch(app,until,||cancel.is_some_and(|t|t.is_cancelled()))).await
+    }
+    async fn command_with<F:std::future::Future<Output=bool>>(
+        &mut self, db:&Connection, source:Source, input:&str, mut emit:impl FnMut(String)->F,
+        launcher:impl FnOnce(App,Instant)->Handoff,
+    )->Result<()> {
         if source != Source::Keyboard {
             audit(db, source, "v6.plan", "denied")?;
             return Err("Планы действий доступны только с клавиатуры".into());
@@ -231,7 +250,7 @@ impl Session {
                 self.checked(ticket)?;
                 // A failed/cancelled run cannot be resumed or replayed with this ticket.
                 let plan = self.pending.take().ok_or("План недоступен")?;
-                return run(db, &plan.steps, emit).await;
+                return run(db, &plan.steps, emit, launcher).await;
             }
             "journal" if rest.is_empty() => {
                 let mut q=db.prepare("SELECT kind FROM events WHERE kind LIKE 'Keyboard v6.%' ORDER BY id DESC LIMIT 25")?;
@@ -292,6 +311,7 @@ async fn run<F: std::future::Future<Output = bool>>(
     db: &Connection,
     list: &[Step],
     mut emit: impl FnMut(String) -> F,
+    launcher:impl FnOnce(App,Instant)->Handoff,
 ) -> Result<()> {
     audit(db, Source::Keyboard, "v6.plan", "start")?;
     let mut guard = Receipt {
@@ -300,6 +320,7 @@ async fn run<F: std::future::Future<Output = bool>>(
         closed: false,
         active: None,
     };
+    let mut launcher=Some(launcher);
     let until = Instant::now() + RUN_LIMIT;
     let outcome = tokio::time::timeout(RUN_LIMIT, async {
         for (i, &step) in list.iter().enumerate() {
@@ -312,6 +333,16 @@ async fn run<F: std::future::Future<Output = bool>>(
             tokio::task::yield_now().await;
             if Instant::now() >= until {
                 return Err("Истекло время выполнения".into());
+            }
+            if let Step::Utility(app)=step {
+                // Invariants are rechecked at the effect boundary, independent of the UI.
+                if idx!=list.len() {return Err("Запуск допустим только последним шагом".into());}
+                let launch=launcher.take().ok_or("Повтор запуска запрещён")?;
+                let outcome=handoff(&mut guard,idx,app,until,launch,Instant::now)?;
+                if !emit(format!("{}\n",outcome.details())).await {
+                    return Err("Доставка результата прервана; проверь журнал. Не повторяй запуск автоматически.".into());
+                }
+                return Ok(());
             }
             let verified = match step {
                 Step::Timer(secs) => plan_timer(db, &mut guard, idx, secs, until),
@@ -368,9 +399,43 @@ async fn run<F: std::future::Future<Output = bool>>(
             if !guard.closed {
                 guard.finish("timeout")?;
             }
-            Err("Истекло время выполнения. Автоматического повтора не будет.".into())
+            Err("Истекло время выполнения. Проверь журнал: уже переданную попытку нельзя отменить. Автоматического повтора не будет.".into())
         }
     }
+}
+// Windows process creation cannot take part in an SQLite transaction.
+// Commit intent first. A crash or failed post-handoff write leaves an explicitly
+// ambiguous marker, never a reusable ticket or an automatic retry.
+fn handoff(rec:&mut Receipt<'_>,idx:usize,app:App,until:Instant,launch:impl FnOnce(App,Instant)->Handoff,now:impl Fn()->Instant)->Result<Handoff>{
+    let tag=Step::Utility(app).kind();
+    if now()>=until {rec.finish("timeout")?;return Err("Срок истёк до передачи Windows.".into());}
+    rec.record(idx,tag,"handoff_intent")?;
+    // Once intent is durable the generic cancellation guard must not overwrite
+    // uncertainty with a misleading stopped/no-effect status.
+    rec.active=None;
+    rec.closed=true;
+    let state=if now()>=until {Handoff::BeforeDeadlineExpired} else {launch(app,until)};
+    let late=now()>=until;
+    let final_code=match state {
+        Handoff::Created(_) if late=>"partial_late",
+        v if v.accepted()=>"handoff_complete_window_unverified",
+        Handoff::Created(_)=>"partial",
+        Handoff::BeforeDeadlineExpired=>"timeout_before_launch",
+        Handoff::CreateUnconfirmed=>"creation_unconfirmed",
+        _=>"not_started",
+    };
+    let write=(||->Result<()>{
+        let tx=rec.db.unchecked_transaction()?;
+        rec.record(idx,tag,state.code())?;
+        audit(&tx,Source::Keyboard,&rec.tag,final_code)?;
+        tx.commit()?;Ok(())
+    })();
+    if write.is_err(){
+        return Err(format!("{} Конечная квитанция не сохранена. Проверь приложение вручную; повторного запуска не будет.",state.details()).into());
+    }
+    if late && matches!(state,Handoff::Created(_)){return Err(format!("{} Получен поздний результат; запуск не отменён.",state.details()).into());}
+    if !state.accepted(){return Err(state.details().into());}
+    Ok(state)
 }
 fn plan_timer(
     db: &Connection,
@@ -423,7 +488,7 @@ CREATE TABLE reminders(id INTEGER PRIMARY KEY AUTOINCREMENT,due INTEGER NOT NULL
     }
     async fn call(s: &mut Session, c: &Connection, src: Source, cmd: &str) -> Result<String> {
         let mut out = String::new();
-        s.command(c, src, cmd, |p| {
+        s.command(c, src, cmd, None, |p| {
             out.push_str(&p);
             ready(true)
         })
@@ -513,6 +578,105 @@ CREATE TABLE reminders(id INTEGER PRIMARY KEY AUTOINCREMENT,due INTEGER NOT NULL
         assert!(!j.contains("process_summary begin") && !j.contains("observed"));
     }
     #[tokio::test]
+    async fn one_review_one_attempt_closed_scope_speech_cancel_replay() {
+        use super::utility::Observed;
+        use std::cell::Cell;
+        let c=db(); let mut s=Session::default(); let k=Source::Keyboard;
+        for q in ["запусти cmd","запусти calc.exe","запусти блокнот x.txt","запусти калькулятор CONFIRM",
+            "запусти блокнот; дата","таймер на 5 минут; запусти блокнот","запусти блокнот; таймер на 5 минут",
+            "запусти калькулятор; запусти блокнот","/open fixture.txt CONFIRM"]{
+            assert!(s.command_with(&c,k,&format!("preview {q}"),|_|ready(true),|_,_|panic!("preview called launcher")).await.is_err());
+        }
+        let count=Cell::new(0);
+        let fake=|app, _| { assert_eq!(app,App::Calculator); count.set(count.get()+1); Handoff::Created(Observed::Running) };
+        let p=draft(&mut s,&c,"дата; запусти калькулятор").await;
+        assert!(p.scope().contains("окно не проверяется"));
+        let cmd=args(&p);
+        assert!(s.command_with(&c,Source::Speech,&cmd,|_|ready(true),fake).await.is_err());
+        assert_eq!(count.get(),0);
+        let mut output=String::new();
+        s.command_with(&c,k,&cmd,|part| {output.push_str(&part);ready(true)},fake).await.unwrap();
+        assert_eq!(count.get(),1);
+        assert!(output.contains("Наличие окна не проверялось"));
+        assert!(s.command_with(&c,k,&cmd,|_|ready(true),fake).await.is_err());
+        assert_eq!(count.get(),1);
+        let j=call(&mut s,&c,k,"journal").await.unwrap();
+        assert_eq!(j.matches("handoff_intent").count(),1);
+        assert!(j.contains(".2.calculator created_running") && j.contains("handoff_complete_window_unverified"));
+        for x in ["PID", ".exe", p.ticket.as_str(), "System32"]{assert!(!j.contains(x));}
+        let n=draft(&mut s,&c,"запусти блокнот").await;
+        assert!(s.command_with(&c,k,&args(&n),|_|ready(false),|_,_|panic!("cancelled launch")).await.is_err());
+    }
+    #[tokio::test]
+    async fn immediate_failure_unknown_and_zero_handoff_are_not_window_success() {
+        use super::utility::Observed;
+        for (outcome, accepted, status) in [
+            (Handoff::DeniedToken,false,"not_started"),
+            (Handoff::UnavailablePath,false,"not_started"),
+            (Handoff::BeforeDeadlineExpired,false,"timeout_before_launch"),
+            (Handoff::CreateUnconfirmed,false,"creation_unconfirmed"),
+            (Handoff::Created(Observed::ExitedError),false,"partial"),
+            (Handoff::Created(Observed::UnknownAfterSpawn),false,"partial"),
+            (Handoff::Created(Observed::ExitedOk),true,"handoff_complete_window_unverified"),
+        ]{
+            let c=db();let mut s=Session::default();let k=Source::Keyboard;
+            let p=draft(&mut s,&c,"запусти блокнот").await;
+            let mut shown=String::new();
+            let r=s.command_with(&c,k,&args(&p),|v| {shown.push_str(&v);ready(true)},|a,_|{assert_eq!(a,App::Notepad);outcome}).await;
+            assert_eq!(r.is_ok(),accepted);
+            assert!(s.preview().is_none());
+            let j=call(&mut s,&c,k,"journal").await.unwrap();
+            assert!(j.contains(outcome.code()) && j.lines().any(|line|line.ends_with(status)));
+            if accepted {assert!(shown.contains("кодом 0") && shown.contains("Наличие окна не проверялось"));}
+        }
+    }
+    #[tokio::test]
+    async fn audit_failure_before_and_after_external_call_does_not_duplicate() {
+        use super::utility::Observed;
+        use std::cell::Cell;
+        for (event,expected) in [("handoff_intent",0),("created_running",1),("handoff_complete_window_unverified",1)]{
+            let c=db(); let mut s=Session::default(); let k=Source::Keyboard;
+            c.execute_batch(&format!("CREATE TRIGGER reject BEFORE INSERT ON events WHEN new.kind LIKE '% {event}' BEGIN SELECT RAISE(FAIL,'fixture'); END;")).unwrap();
+            let p=draft(&mut s,&c,"запусти блокнот").await; let calls=Cell::new(0);
+            let fake=|_,_|{calls.set(calls.get()+1);Handoff::Created(Observed::Running)};
+            let err=s.command_with(&c,k,&args(&p),|_|ready(true),fake).await.unwrap_err();
+            assert_eq!(calls.get(),expected);
+            assert!(s.command_with(&c,k,&args(&p),|_|ready(true),fake).await.is_err());
+            assert_eq!(calls.get(),expected);
+            let j=call(&mut s,&c,k,"journal").await.unwrap();
+            if expected==1 {
+                assert!(err.to_string().contains("Конечная квитанция не сохранена"));
+                assert!(j.contains("handoff_intent") && !j.contains("stopped") && !j.contains("created_running"));
+            }
+        }
+    }
+    #[test]
+    fn deterministic_deadlines_preserve_known_late_spawn_and_deny_early_expiry(){
+        use super::utility::Observed;
+        use std::cell::Cell;
+        let c=db();let start=Instant::now();let limit=start+Duration::from_secs(5);
+        let mut g=Receipt{db:&c,tag:"v6.run#1".into(),closed:false,active:Some((1,"notepad"))};
+        assert!(handoff(&mut g,1,App::Notepad,limit,|_,_|panic!("deadline passed"),||limit).is_err());
+        let stale=Cell::new(false);
+        let mut h=Receipt{db:&c,tag:"v6.run#2".into(),closed:false,active:Some((1,"notepad"))};
+        let late=handoff(&mut h,1,App::Notepad,limit,
+            |_,_| {stale.set(true);Handoff::Created(Observed::Running)},
+            || if stale.get(){limit}else{start}).unwrap_err();
+        assert!(late.to_string().contains("запуск не отменён") && h.closed);
+        let n:i64=c.query_row("SELECT count(*) FROM events WHERE kind LIKE '%created_running' OR kind LIKE '%partial_late'",[],|r|r.get(0)).unwrap();
+        assert_eq!(n,2);
+    }
+    #[tokio::test]
+    async fn revoked_desktop_job_token_blocks_even_after_preview_before_os_handoff() {
+        let c=db();let mut s=Session::default();let k=Source::Keyboard;
+        let p=draft(&mut s,&c,"запусти блокнот").await;
+        let token=tokio_util::sync::CancellationToken::new();token.cancel();
+        let err=s.command(&c,k,&args(&p),Some(&token),|_|ready(true)).await.unwrap_err();
+        assert!(err.to_string().contains("до передачи Windows"));
+        assert!(call(&mut s,&c,k,"journal").await.unwrap().contains(".1.notepad not_started_cancelled"));
+        assert!(s.preview().is_none());
+    }
+    #[tokio::test]
     async fn bounded_preview_validates_every_step_then_expiry_revocation() {
         let db = db();
         let mut s = Session::default();
@@ -557,7 +721,7 @@ CREATE TABLE reminders(id INTEGER PRIMARY KEY AUTOINCREMENT,due INTEGER NOT NULL
         let k = Source::Keyboard;
         let p = draft(&mut s, &c, "дата; таймер на 5 минут").await;
         let r = s
-            .command(&c, k, &args(&p), |line| ready(!line.starts_with("2/2")))
+            .command(&c, k, &args(&p), None, |line| ready(!line.starts_with("2/2")))
             .await;
         assert!(r.is_err() && s.preview().is_none());
         assert_eq!(count(&c), 0);
@@ -598,7 +762,7 @@ CREATE TABLE reminders(id INTEGER PRIMARY KEY AUTOINCREMENT,due INTEGER NOT NULL
         c.execute("DELETE FROM reminders", []).unwrap();
         let p = draft(&mut s, &c, "таймер на 5 минут").await;
         assert!(s
-            .command(&c, k, &args(&p), |line| ready(!line.starts_with('✓')))
+            .command(&c, k, &args(&p), None, |line| ready(!line.starts_with('✓')))
             .await
             .is_err());
         assert_eq!(count(&c), 1);
@@ -615,7 +779,7 @@ CREATE TABLE reminders(id INTEGER PRIMARY KEY AUTOINCREMENT,due INTEGER NOT NULL
         let k = Source::Keyboard;
         let p = draft(&mut s, &c, "таймер на 5 минут").await;
         let a = args(&p);
-        let pending = s.command(&c, k, &a, |_| std::future::pending::<bool>());
+        let pending = s.command(&c, k, &a, None, |_| std::future::pending::<bool>());
         assert!(tokio::time::timeout(Duration::from_millis(10), pending)
             .await
             .is_err());
@@ -631,7 +795,7 @@ CREATE TABLE reminders(id INTEGER PRIMARY KEY AUTOINCREMENT,due INTEGER NOT NULL
         let k = Source::Keyboard;
         let p = draft(&mut s, &c, "таймер на 5 минут").await;
         let out = s
-            .command(&c, k, &args(&p), |_| std::future::pending::<bool>())
+            .command(&c, k, &args(&p), None, |_| std::future::pending::<bool>())
             .await;
         assert!(out.is_err());
         assert_eq!(count(&c), 0);
@@ -643,7 +807,7 @@ CREATE TABLE reminders(id INTEGER PRIMARY KEY AUTOINCREMENT,due INTEGER NOT NULL
         let c = db();
         let mut s = Session::default();
         assert!(s
-            .command(&c, Source::Keyboard, "preview дата", |_| ready(false))
+            .command(&c, Source::Keyboard, "preview дата", None, |_| ready(false))
             .await
             .is_err());
         assert!(s.preview().is_none());

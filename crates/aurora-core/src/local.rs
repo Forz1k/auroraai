@@ -2,11 +2,13 @@ pub mod actions;
 mod memory;
 mod process_summary;
 mod windows;
+mod utility;
 use crate::{Result, Source};
 pub use memory::{context, init, remember};
 use rusqlite::{params, Connection};
 use std::time::Duration;
-use windows::{App, Media};
+use windows::Media;
+use utility::App;
 
 pub fn due(db: &Connection) -> Result<Vec<String>> {
     let mut stmt = db.prepare("DELETE FROM reminders WHERE due<=unixepoch() RETURNING body")?;
@@ -22,7 +24,7 @@ enum Tool<'a> {
     System,
     Load,
     Date(i32),
-    Launch(App),
+    LaunchHint(App),
     Open(&'a str),
     Folder,
     Search(&'a str),
@@ -51,7 +53,7 @@ impl Tool<'_> {
             Self::System => ("system", Public),
             Self::Load => ("cpu", Public),
             Self::Date(_) => ("date", Public),
-            Self::Launch(_) => ("launch", Keyboard),
+            Self::LaunchHint(_) => ("launch_hint", Keyboard),
             Self::Open(_) => ("file", Keyboard),
             Self::Folder => ("folder", Keyboard),
             Self::Search(_) => ("search", Keyboard),
@@ -167,11 +169,12 @@ fn parse(q: &str) -> Result<Option<Tool<'_>>> {
                 Timer(seconds, text)
             }
             "/cancel" => Cancel(arg.parse()?),
-            "запусти" => Launch(match confirmed(arg)? {
-                "блокнот" => App::Notepad,
-                "калькулятор" => App::Calculator,
-                _ => return Err("Приложение не разрешено".into()),
-            }),
+            "запусти" => {
+                let noun=arg.strip_suffix(" CONFIRM").unwrap_or(arg);
+                let app=App::from_noun(noun).ok_or("Приложение не разрешено")?;
+                if noun==arg { return Err(format!("Для запуска сначала введи /actions preview запусти {}.",app.noun()).into()); }
+                LaunchHint(app)
+            },
             "/open" => Open(confirmed(arg)?),
             "/folder" if arg == "CONFIRM" => Folder,
             "/files" if !arg.is_empty() && arg.len() < 128 => Search(arg),
@@ -214,8 +217,8 @@ async fn execute(db: &Connection, tool: Tool<'_>) -> Result<String> {
             [n],
             |r| r.get(0),
         )?),
-        Launch(app) => windows::launch(app, None),
-        Open(name) => windows::launch(App::Notepad, Some(name)),
+        LaunchHint(app) => Ok(format!("Ничего не запущено: старого CONFIRM недостаточно. Введи /actions preview запусти {} и отдельно подтверди показанный план.",app.noun())),
+        Open(name) => windows::open_text(name),
         Folder => windows::folder(),
         Search(query) => {
             let query = query.to_string();

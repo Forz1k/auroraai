@@ -177,6 +177,17 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
         input: &str,
         profile: runtime::Profile,
         mode: &Mode,
+        emit: impl FnMut(String) -> F,
+    ) -> Result<()> {
+        self.request_with_cancel(source,input,profile,mode,None,emit).await
+    }
+    async fn request_with_cancel<F: std::future::Future<Output = bool>>(
+        &mut self,
+        source: Source,
+        input: &str,
+        profile: runtime::Profile,
+        mode: &Mode,
+        cancel: Option<&tokio_util::sync::CancellationToken>,
         mut emit: impl FnMut(String) -> F,
     ) -> Result<()> {
         let q = input.trim();
@@ -186,7 +197,7 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
         if local::actions::is_command(q) {
             return self
                 .actions
-                .command(&self.db, source, &q["/actions".len()..], emit)
+                .command(&self.db, source, &q["/actions".len()..], cancel, emit)
                 .await;
         }
         if q.split_whitespace()

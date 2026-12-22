@@ -85,6 +85,18 @@ class SqlContract(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT count(*) FROM events").fetchone(), (500,))
         self.assertEqual(len(self.conn.execute(JOURNAL).fetchall()), 25)
 
+    def test_handoff_intent_persists_if_terminal_receipt_cannot_commit(self):
+        # Establish the irreducible crash window without a real OS launch.
+        # Only the SQLite durability contract is measured here.
+        marker = "Keyboard v6.run#1.1.calculator handoff_intent"
+        with self.conn:
+            self.conn.execute(AUDIT, (marker,))
+        self.conn.executescript("CREATE TRIGGER f BEFORE INSERT ON events WHEN new.kind LIKE '% handoff_complete_window_unverified' BEGIN SELECT RAISE(FAIL,'fixture'); END;")
+        with self.assertRaises(sqlite3.IntegrityError), self.conn:
+            self.conn.execute(AUDIT, ("Keyboard v6.run#1.1.calculator created_running",))
+            self.conn.execute(AUDIT, ("Keyboard v6.run#1 handoff_complete_window_unverified",))
+        self.assertEqual(self.conn.execute(JOURNAL).fetchall(), [(marker,)])
+
     def test_restart_due_exactly_once_no_background_worker_simulated(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "fixture.db"
@@ -137,8 +149,37 @@ class Wiring(unittest.TestCase):
         self.assertIn('guard.record(idx,step.kind(),"observed")?', exec_part)
         self.assertNotIn("record(idx,step.kind(),&", exec_part)
 
+    def test_reviewed_launcher_fixed_targets_and_no_inherited_arguments(self):
+        src = (CORE / "local/utility.rs").read_text(encoding="utf-8").split("#[cfg(test)]")[0]
+        compact = "".join(src.split())
+        self.assertIn('Self::Notepad=>"notepad.exe"', compact)
+        self.assertIn('Self::Calculator=>"calc.exe"', compact)
+        self.assertIn('Command::new(system_dir()?.join(app.leaf()))', compact)
+        self.assertIn('.current_dir(&dir).env_clear().env("SystemRoot",root).env("WINDIR",root)', compact)
+        self.assertIn('OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,', compact)
+        self.assertIn('flag.TokenIsElevated==0', compact)
+        self.assertEqual(compact.count(".spawn()?"), 1)
+        for forbidden in [".arg(", ".args(", "ShellExecute", ".kill(", "TerminateProcess(",
+                          "std::env::", "Command::new(app.noun", "powershell", "cmd.exe"]:
+            self.assertNotIn(forbidden, src)
+        legacy = (CORE / "local/windows.rs").read_text(encoding="utf-8")
+        self.assertIn("GetSystemDirectoryW(", legacy)
+        self.assertIn("validate_file(&path_root()?", legacy)
+        self.assertIn("utility::spawn_once(cmd)", legacy)
+
+    def test_external_intent_precedes_invocation_and_no_identifiers_in_receipt(self):
+        compact = "".join(ACTIONS.split())
+        routine = compact[compact.index("fnhandoff("):compact.index("fnplan_timer(")]
+        self.assertLess(routine.index('rec.record(idx,tag,"handoff_intent")?'), routine.index('launch(app,until)'))
+        self.assertEqual(routine.count('launch(app,until)'), 1)
+        self.assertLess(routine.index('launch(app,until)'), routine.index('state.code()'))
+        self.assertIn('"partial_late"', routine)
+        self.assertIn('"handoff_complete_window_unverified"', routine)
+        for forbidden in [".id()", ".ticket", "get_program", ".kill(", "spawn_once"]:
+            self.assertNotIn(forbidden, routine)
+
     def test_packaged_candidate_and_archive_identity(self):
-        name = "Aurora-portable-V6.1-process-summary.zip"
+        name = "Aurora-portable-V6.2-reviewed-utilities.zip"
         for path in ["README.md", ".github/workflows/windows.yml", "scripts/package.ps1", "scripts/qa-ocr-hosted.ps1"]:
             self.assertIn(name, (ROOT / path).read_text(encoding="utf-8"))
         self.assertIn("docs/ACTIONS_V6.md", (ROOT / "scripts/package.ps1").read_text(encoding="utf-8"))

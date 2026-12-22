@@ -52,11 +52,11 @@ impl Editor {
                 });
             } else {
                 ui.horizontal_wrapped(|ui|{
-                    for (title,value) in [("Проверить систему","дата; система; нагрузка"),("Сводка процессов","сводка процессов"),("Начать 25 минут работы","нагрузка; таймер на 25 минут")] {
+                    for (title,value) in [("Проверить систему","дата; система; нагрузка"),("Сводка процессов","сводка процессов"),("Блокнот","запусти блокнот"),("Калькулятор","запусти калькулятор"),("Начать 25 минут работы","нагрузка; таймер на 25 минут")] {
                         if ui.add_enabled(!busy,egui::Button::new(title)).clicked(){self.draft=value.into();}
                     }
                 });
-                ui.label("До шести шагов через «;». Таймер на 5 или 25 минут допустим только в конце.");
+                ui.label("До шести шагов через «;». Таймер или запуск программы допустим только один, последним шагом.");
                 ui.add_enabled(!busy,egui::TextEdit::singleline(&mut self.draft).char_limit(192));
                 if ui.add_enabled(!busy && !self.draft.trim().is_empty(),egui::Button::new("Предпросмотр без выполнения")).clicked() {
                     chosen=Some(Intent::Submit(format!("/actions preview {}",self.draft.trim())));

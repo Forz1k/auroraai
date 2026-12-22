@@ -147,7 +147,7 @@ impl Runtime {
  _=token.cancelled()=>continue,
  result=async{
  let a=assistant.as_mut().map_err(|e|e.clone())?;
- let result=a.request(source,&q,profile,&mode,|part|async{
+ let result=a.request_with_cancel(source,&q,profile,&mode,Some(&token),|part|async{
  let ok=out.send(Event::Part(part)).await.is_ok();
  wake();ok
  }).await.map_err(|e|e.to_string());
@@ -501,6 +501,22 @@ mod provider_entry_tests {
             .unwrap();
         assert_eq!(j.matches(".1.process_summary observed").count(), 1);
         assert!(!j.contains("МиБ") && !j.contains("private commit") && !j.contains(" UTC"));
+    }
+    #[test]
+    fn legacy_utility_control_migrates_locally_without_spawning_or_authorizing_speech() {
+        let rt=Runtime::with(Ok(app()),Arc::new(||{}));
+        let mode=Mode::ChatGpt(crate::Choice{continue_cloud:false,registration:"unregistered".into(),model:"fixture".into()});
+        for name in ["блокнот","калькулятор"]{
+            let old=format!("запусти {name} CONFIRM");
+            let hint=offline_answer(&rt,Source::Keyboard,&old,mode.clone());
+            assert!(hint.iter().any(|e|matches!(e,Event::Part(v) if v.starts_with("Ничего не запущено:"))));
+            assert!(offline_answer(&rt,Source::Speech,&old,mode.clone()).iter().any(|e|matches!(e,Event::Done(Err(_)))));
+            let p=offline_answer(&rt,Source::Keyboard,&format!("/actions preview запусти {name}"),mode.clone());
+            let preview=p.iter().find_map(|e|if let Event::Actions(Some(v))=e {Some(v)}else{None}).unwrap();
+            assert!(preview.scope().contains("окно не проверяется"));
+            let cancelled=offline_answer(&rt,Source::Keyboard,&preview.cancel_command(),mode.clone());
+            assert!(cancelled.iter().any(|e|matches!(e,Event::Done(Ok(())))));
+        }
     }
     #[test]
     fn unavailable_credential_store_does_not_break_local_core() {
