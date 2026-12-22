@@ -56,7 +56,9 @@ fn clock() -> String {
     )
 }
 fn data_dir() -> Result<PathBuf> {
-    if let Some(dir) = aurora_layout::installed_profile()? { return Ok(dir); }
+    if let Some(dir) = aurora_layout::installed_profile()? {
+        return Ok(dir);
+    }
     std::env::var_os("AURORA_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("AuroraAI")))

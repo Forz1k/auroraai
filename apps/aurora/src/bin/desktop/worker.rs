@@ -104,12 +104,16 @@ pub fn program(file: &str) -> io::Result<Command> {
     Ok(Command::new(std::env::current_exe()?.with_file_name(file)))
 }
 pub fn mic(ctx: &eframe::egui::Context) -> io::Result<Worker> {
-    let root = if let Some(dir)=aurora_layout::installed_profile()? {dir.join("speech-0.22")} else { std::env::var_os("AURORA_SPEECH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
-                .join("Aurora/speech-0.22")
-        })};
+    let root = if let Some(dir) = aurora_layout::installed_profile()? {
+        dir.join("speech-0.22")
+    } else {
+        std::env::var_os("AURORA_SPEECH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
+                    .join("Aurora/speech-0.22")
+            })
+    };
     if !root.join("vosk/libvosk.dll").is_file() {
         return Err(io::Error::other(
             "Установите модель через scripts/install-speech.ps1",
