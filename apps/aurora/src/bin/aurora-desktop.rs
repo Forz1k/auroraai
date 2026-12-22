@@ -899,7 +899,7 @@ impl eframe::App for Desktop {
                 }
             });
         if self.personality_editor.as_mut().is_some_and(|e| !e.ui(ctx)) {
-            self.personality_editor=None;
+            self.personality_editor = None;
         }
         if self.onboarding {
             egui::Window::new("Как пользоваться Авророй")

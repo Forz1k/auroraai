@@ -342,9 +342,13 @@ impl Store {
         Ok(())
     }
     pub async fn send<F: std::future::Future<Output = bool>>(
-        &mut self, choice:&Choice, q:&str, emit:impl FnMut(String)->F,
+        &mut self,
+        choice: &Choice,
+        q: &str,
+        emit: impl FnMut(String) -> F,
     ) -> Result<()> {
-        self.send_with_style(choice,q,Default::default(),emit).await
+        self.send_with_style(choice, q, Default::default(), emit)
+            .await
     }
     pub async fn send_with_style<F: std::future::Future<Output = bool>>(
         &mut self,

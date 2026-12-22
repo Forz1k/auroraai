@@ -10,11 +10,21 @@ pub(super) struct Editor {
 }
 impl Editor {
     pub fn open() -> Self {
-        let saved=personality::load().ok();
-        Self {initial:saved,draft:saved.unwrap_or_default(),notice:if saved.is_none() {"Не удалось прочитать стиль. До исправления запросы к моделям не выполняются.".into()}else{String::new()},confirm_reset:false}
+        let saved = personality::load().ok();
+        Self {
+            initial: saved,
+            draft: saved.unwrap_or_default(),
+            notice: if saved.is_none() {
+                "Не удалось прочитать стиль. До исправления запросы к моделям не выполняются."
+                    .into()
+            } else {
+                String::new()
+            },
+            confirm_reset: false,
+        }
     }
-    pub fn ui(&mut self,ctx:&egui::Context)->bool {
-        let mut keep=true;
+    pub fn ui(&mut self, ctx: &egui::Context) -> bool {
+        let mut keep = true;
         egui::Window::new("Стиль ответа").collapsible(false).resizable(true).default_width(430.).show(ctx,|ui|{
             ui.label("Только оформление будущих ответов моделей. Микрофон, сеть, доступ к аккаунту и права на действия не меняются.");
             ui.add_enabled_ui(self.initial.is_some(),|ui|{
