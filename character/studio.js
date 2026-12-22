@@ -102,17 +102,20 @@ new GLTFLoader().parse(bytes.buffer,'',g=>{
  renderer.render(scene,camera)
  }
  const loadMs=performance.now()-start
- let timer
+ let timer,deadline=0
  function tick(now){
  const fps=parseInt($('fps').value)
  if(!fps||document.hidden){previous=0;return}
- if(!previous||now-previous>=1000/fps-1){
+ const period=1000/fps
+ if(now>=deadline){
+ // Retain sub-frame timing error without replaying missed frames on resume.
+ deadline=(deadline===0||now-deadline>=period ? now : deadline)+period
  frame(previous?Math.min(.25,(now-previous)/1000):0);previous=now;count++
  if(now-from>=1000){$('stats').textContent=(1000*count/(now-from)).toFixed(1)+' fps   ·   '+renderer.info.render.triangles+' △';count=0;from=now}
  }
  timer=requestAnimationFrame(tick)
  }
- function resume(){cancelAnimationFrame(timer);canvas.hidden=!parseInt($('fps').value);timer=requestAnimationFrame(tick)}
+ function resume(){cancelAnimationFrame(timer);previous=deadline=count=0;from=performance.now();canvas.hidden=!parseInt($('fps').value);timer=requestAnimationFrame(tick)}
  $('fps').onchange=resume;document.onvisibilitychange=resume
  window.preview={frame,view,play,loadMs,actions,morphs,renderer,model,freeze(){cancelAnimationFrame(timer)},get jaw(){return jaw}}
  resume()
