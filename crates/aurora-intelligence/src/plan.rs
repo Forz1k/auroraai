@@ -1,4 +1,6 @@
+pub mod probe;
 mod wire;
+const ENDPOINT:&str="https://api.openai.com/v1/responses";
 use crate::personality::{Personality, TextProvider};
 use crate::{bounded, client, valid_model, Result, Session};
 use serde::Deserialize;
@@ -218,7 +220,7 @@ fn text_request(
     body: &Value,
 ) -> reqwest::RequestBuilder {
     client
-        .post("https://api.openai.com/v1/responses")
+        .post(ENDPOINT)
         .bearer_auth(access_token)
         .header("Accept", "text/event-stream")
         .json(body)
@@ -474,6 +476,13 @@ mod transport_tests {
             let (r, text) = run(200, &[mime], "", RAW).await;
             r.unwrap();
             assert_eq!(text, "Добрый день");
+        }
+    }
+    #[tokio::test]
+    async fn normal_chat_also_rejects_joined_content_type_after_parameters() {
+        for mime in ["text/event-stream; charset=utf-8, text/html","Text/Event-Stream; Charset=UTF-8, text/event-stream"]{
+            let (r,emitted)=run(200,&[mime],"",RAW).await;
+            assert!(emitted.is_empty() && r.unwrap_err().to_string().contains("неоднозначный"));
         }
     }
     #[tokio::test]

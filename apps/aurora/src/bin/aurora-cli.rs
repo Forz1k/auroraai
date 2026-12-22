@@ -101,6 +101,12 @@ fn main() -> Result<()> {
     let mut app = Assistant::open()?;
     let mut source = Source::Keyboard;
     match arg.as_deref() {
+        Some("--plan-sse-check") => {
+            if supplied.len()!=2{return Err("Использование: aurora-cli --plan-sse-check <модель>. Отправляется только фиксированный синтетический запрос.".into())}
+            let model=supplied[1].to_str().ok_or("Недопустимая модель")?;
+            println!("{}",app.check_fixed_stream(Source::Keyboard,model)?);
+            return Ok(());
+        }
         Some("--plan") => {
             let args = std::env::args().skip(2).collect::<Vec<_>>();
             if args.len() != 2 {

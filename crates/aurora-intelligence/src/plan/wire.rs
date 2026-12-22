@@ -16,6 +16,8 @@ impl Meta {
         let mime = match (values.next(), values.next()) {
             (None, _) => "отсутствует",
             (_, Some(_)) => "неоднозначный",
+            // Content-Type is singleton. Never hide a comma-joined value behind the first parameter.
+            (Some(v),None) if v.as_bytes().contains(&b',') => "неоднозначный",
             (Some(v), None) => v
                 .to_str()
                 .ok()

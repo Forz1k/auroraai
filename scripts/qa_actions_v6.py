@@ -179,14 +179,14 @@ class Wiring(unittest.TestCase):
             self.assertNotIn(forbidden, routine)
 
     def test_packaged_candidate_and_archive_identity(self):
-        name = "Aurora-portable-V7.1-device-snapshot.zip"
+        name = "Aurora-portable-V7.2-fixed-sse-check.zip"
         for path in ["README.md", ".github/workflows/windows.yml", "scripts/package.ps1", "scripts/qa-ocr-hosted.ps1"]:
             self.assertIn(name, (ROOT / path).read_text(encoding="utf-8"))
         package = (ROOT / "scripts/package.ps1").read_text(encoding="utf-8")
         self.assertIn("docs/ACTIONS_V6.md", package)
         self.assertIn("docs/SIWC_HTTP_RECEIPT.md", package)
         self.assertIn("docs/GAME_SESSION_V7.md", package)
-        self.assertIn("candidate='V7.1-device-snapshot'", package)
+        self.assertIn("candidate='V7.2-fixed-sse-check'", package)
 
 
 class GameWiring(unittest.TestCase):
@@ -237,6 +237,46 @@ class GameWiring(unittest.TestCase):
         core = "".join((CORE / "lib.rs").read_text(encoding="utf-8").split())
         self.assertLess(core.index("self.game.command(source,q)"), core.index("self.actions.command("))
         self.assertIn("iflocal::game::is_command(q)||local::actions::is_command(q)",core)
+
+
+class FixedTransport(unittest.TestCase):
+    def sources(self):
+        plan=(ROOT/"crates/aurora-intelligence/src/plan.rs").read_text(encoding="utf-8")
+        probe=(ROOT/"crates/aurora-intelligence/src/plan/probe.rs").read_text(encoding="utf-8").split("#[cfg(test)]",1)[0]
+        core=(CORE/"intelligence.rs").read_text(encoding="utf-8")
+        return ["".join(src.split()).replace(",)", ")") for src in (plan,probe,core)]
+
+    def test_strict_chat_and_diagnostic_are_separate(self):
+        plan,probe,core=self.sources()
+        self.assertIn('ifcode!=200||!meta.is_sse()',plan)
+        normal=plan[plan.index("pubasyncfnstream_with_style"):plan.index("asyncfnconsume_stream")]
+        self.assertNotIn("probe::",normal)
+        self.assertIn("consume_stream(r,emit)",normal)
+        self.assertIn("self.prepare_send(choice).await?",core)
+        self.assertEqual(core.count("self.prepare_send(choice).await?"),2)
+        prepared=core[core.index("asyncfnprepare_send("):core.index("pub(crate)asyncfncheck_fixed_stream")]
+        for term in ("self.ready(", "self.check_rev(", "plan::models(", "self.limit(", "m.slug==choice.model"):
+            self.assertIn(term,prepared)
+        checked=core[core.index("pub(crate)asyncfncheck_fixed_stream"):core.index("pubasyncfnsend_with_style")]
+        self.assertIn("e.pauses_plan()",checked)
+        self.assertNotIn("history.",checked)
+        self.assertIn('if r.url().as_str()!=ENDPOINT'.replace(' ',''),probe)
+        self.assertIn('!h.contains_key("x-content-type-options")',probe)
+
+    def test_fixed_probe_has_no_free_text_output_or_retries(self):
+        plan,probe,_=self.sources()
+        self.assertIn('constPROMPT:&str="Ответьровно:AURORA_QA_OK";',probe)
+        self.assertIn("payload(model,PROMPT,&CloudConversation::default(),Personality::default())",probe)
+        self.assertEqual(probe.count(".send()"),1)
+        for word in ("emit(","println!","eprintln!","remember(","retry(","std::fs","include_bytes!"):
+            self.assertNotIn(word,probe)
+        self.assertIn('constENDPOINT:&str="https://api.openai.com/v1/responses";',plan)
+        self.assertIn("validate(&body.raw,model)",probe)
+        self.assertIn('ifframe!=0||state.step!=7',probe)
+        self.assertIn("chunks>=MAX_CHUNKS",probe)
+        cli=(ROOT/"apps/aurora/src/bin/aurora-cli.rs").read_text(encoding="utf-8")
+        self.assertIn('Some("--plan-sse-check")',cli)
+        self.assertNotIn("--plan-sse-check",(ROOT/"apps/aurora/src/bin/aurora-desktop.rs").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
