@@ -66,6 +66,21 @@ impl Gate {
     }
 }
 
+/// Reports wake-window edges on the actual sample clock, independently of signal energy.
+#[derive(Default)]
+pub struct WakeIndicator(bool);
+
+impl WakeIndicator {
+    pub fn changed(&mut self, gate: &Gate, now: u64) -> Option<&'static str> {
+        let active = gate.active(now);
+        if active == self.0 {
+            return None;
+        }
+        self.0 = active;
+        Some(if active { "ACTIVE" } else { "LISTENING" })
+    }
+}
+
 /// Energy indicator with 100 ms hold for 20 ms frames. Never clips STT input.
 #[derive(Default)]
 pub struct Activity(u8);
@@ -118,6 +133,23 @@ mod tests {
         assert_eq!(gate.accept("Мария", 1., 1), None);
         assert_eq!(gate.accept("время", 0., 16001), Some("время"));
     }
+    #[test]
+    fn actual_wake_window_refreshes_and_expires_on_silent_frames() {
+        let mut gate = Gate::new("Аврора", 0.6, 1);
+        let mut indicator = WakeIndicator::default();
+        assert_eq!(indicator.changed(&gate, 0), None);
+        assert_eq!(gate.accept("аврора", 0.8, 320), None);
+        assert_eq!(indicator.changed(&gate, 320), Some("ACTIVE"));
+        assert_eq!(gate.accept("время", 0.1, 960), Some("время"));
+        assert_eq!(indicator.changed(&gate, 16_960), None);
+        assert_eq!(indicator.changed(&gate, 17_280), Some("LISTENING"));
+        assert_eq!(indicator.changed(&gate, 17_600), None);
+        assert_eq!(gate.accept("аврора время", 0.8, 18_000), Some("время"));
+        assert_eq!(indicator.changed(&gate, 18_000), Some("ACTIVE"));
+        gate.reset();
+        assert_eq!(indicator.changed(&gate, 18_000), Some("LISTENING"));
+    }
+
     #[test]
     fn silence_and_hold() {
         let mut a = Activity::default();

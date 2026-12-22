@@ -2,6 +2,10 @@
 #[path = "desktop/dialogue.rs"]
 mod dialogue;
 use dialogue::{extra_settings, Routing, Turn};
+#[path = "desktop/presence.rs"]
+mod presence;
+use presence::{Audio, Checks, Final, Mic, Probe};
+use aurora_core::presence::{Preferences, Style};
 #[path = "desktop/vision.rs"]
 mod vision;
 #[path = "desktop/worker.rs"]
@@ -41,9 +45,14 @@ struct Desktop {
     voice: bool,
     listen: bool,
     ptt: bool,
-    status: String,
+    audio: Audio,
+    prefs: Preferences,
+    draft_style: Style,
+    onboarding: bool,
+    prefs_error: bool,
+    checks: Checks,
+    preview_text: String,
     partial: String,
-    level: f32,
     text: String,
     log: Vec<Turn>,
     error: String,
@@ -53,15 +62,21 @@ struct Desktop {
     queue: VecDeque<String>,
     playing: usize,
     paused: bool,
+    echo_pause_ack: bool,
+    clear_preview_editor: bool,
     compact: bool,
     last_poll: Instant,
     alarm: String,
 }
 impl Desktop {
     fn new(ctx: egui::Context) -> Self {
+        let rt = Runtime::start(move || ctx.request_repaint());
+        let saved = Preferences::load();
+        let prefs_error = saved.is_err();
+        let prefs = saved.unwrap_or(Preferences { style: Style::Quiet, onboarded: false });
         Self {
             vision: Default::default(),
-            rt: Runtime::start(move || ctx.request_repaint()),
+            rt,
             active: None,
             plan: Info::default(),
             settings_job: false,
@@ -78,9 +93,14 @@ impl Desktop {
             voice: false,
             listen: false,
             ptt: false,
-            status: "Выкл".into(),
+            audio: Audio::default(),
+            draft_style: prefs.style,
+            onboarding: !prefs.onboarded,
+            prefs_error,
+            prefs,
+            checks: Checks::default(),
+            preview_text: String::new(),
             partial: String::new(),
-            level: 0.,
             text: String::new(),
             log: vec![],
             error: String::new(),
@@ -90,6 +110,8 @@ impl Desktop {
             queue: VecDeque::new(),
             playing: 0,
             paused: false,
+            echo_pause_ack: false,
+            clear_preview_editor: false,
             compact: false,
             last_poll: Instant::now(),
             alarm: String::new(),
@@ -111,25 +133,43 @@ impl Desktop {
         self.listen = false;
         self.ptt = false;
         self.paused = false;
-        self.status = "Выкл".into();
+        self.audio.state(Mic::Off);
+        self.echo_pause_ack = false;
+        self.clear_preview();
         self.partial.clear();
-        self.level = 0.;
+    }
+    fn silence_for_settings(&mut self) {
+        self.disable();
+        self.voice = false;
+        self.speaker = None;
+        self.queue.clear();
+        self.playing = 0;
+        self.split = Sentences::default();
+    }
+    fn clear_preview(&mut self) {
+        self.preview_text.clear();
+        self.clear_preview_editor = true;
     }
     fn control(&mut self, cmd: &str) {
         if self.mic.as_ref().is_some_and(|p| !p.send(cmd)) {
             self.disable();
+            self.audio.state(Mic::Failed);
             self.error = "Сбой управления микрофоном".into()
         }
     }
     fn activate(&mut self, ctx: &egui::Context, direct: bool) {
+        if self.prefs.style == Style::Quiet || self.onboarding {
+            return;
+        }
         self.stop();
         if self.mic.is_none() {
             match worker::mic(ctx) {
                 Ok(p) => {
                     self.mic = Some(p);
-                    self.status = "Запуск".into()
+                    self.audio.state(Mic::Starting)
                 }
                 Err(e) => {
+                    self.audio.state(Mic::Failed);
                     self.error = e.to_string();
                     return;
                 }
@@ -152,6 +192,7 @@ impl Desktop {
                 turn.stop();
             }
         }
+        self.checks.cancel();
         self.active = None;
         self.speaker = None;
         self.queue.clear();
@@ -167,6 +208,14 @@ impl Desktop {
             self.stop()
         }
         self.error.clear();
+        let cmd = q.trim();
+        let (verb, arg) = cmd.split_once(' ').unwrap_or((cmd, ""));
+        if src == Source::Keyboard && verb.eq_ignore_ascii_case("/chatgpt")
+            && matches!(arg.split_whitespace().next(), Some("switch" | "logout" | "login" | "add"))
+        {
+            self.checks.invalidate_plan();
+        }
+        self.checks.start(if src == Source::Keyboard { Probe::command(&q) } else { None });
         let choice = Choice {
             continue_cloud: self.cloud_context,
             registration: self.plan.registration.clone().unwrap_or_default(),
@@ -198,6 +247,7 @@ impl Desktop {
         }
     }
     fn task_failed(&mut self, e: String) {
+        self.checks.finish(false);
         if self.work_job {
             self.work_result = e;
         } else if self.settings_job {
@@ -213,6 +263,7 @@ impl Desktop {
         }
         if self.mic.as_mut().is_some_and(Worker::finished) {
             self.disable();
+            self.audio.state(Mic::Failed);
             self.error =
                 "Распознавание завершилось. Проверьте модель и устройство, затем включите микрофон."
                     .into()
@@ -220,31 +271,25 @@ impl Desktop {
         while let Some(line) = self.mic.as_ref().and_then(|p| p.lines.try_recv().ok()) {
             let (tag, v) = line.split_once(' ').unwrap_or(("", line.as_str()));
             match tag {
-                "LEVEL" => self.level = v.parse::<f32>().unwrap_or(0.).clamp(0., 1.),
+                "LEVEL" => self.audio.signal(v),
                 "STATUS" => {
-                    self.status = match v {
-                        "LISTENING" => "Слушаю",
-                        "PAUSED" => "Пауза",
-                        "DIRECT" => "Запись",
-                        _ => v,
-                    }
-                    .into();
-                    if v == "PAUSED" {
-                        self.level = 0.;
-                        self.partial.clear()
-                    }
-                    if v.starts_with("LOST") || v.starts_with("ERROR") {
-                        self.error = format!("Аудио · {v}")
+                    let mic = Mic::status(v);
+                    self.audio.state(mic);
+                    self.echo_pause_ack = self.paused && mic == Mic::Paused;
+                    if !mic.capturing() {
+                        self.partial.clear();
                     }
                 }
-                "PART" if !self.paused => self.partial = v.into(),
+                "PART" if !self.paused && self.audio.mic.capturing() => {
+                    self.partial = v.chars().take(presence::PREVIEW_LIMIT).collect();
+                }
                 "FINAL" if !self.paused => {
                     self.partial.clear();
-                    if v.eq_ignore_ascii_case("стоп") || v.eq_ignore_ascii_case("отмена")
-                    {
-                        self.stop()
-                    } else {
-                        self.submit(Source::Speech, v.into())
+                    match presence::final_event(self.audio.mic, self.prefs.style == Style::Quiet, self.prefs.style == Style::Preview, v) {
+                        Final::Ignore => (),
+                        Final::Stop => { self.stop(); self.clear_preview(); }
+                        Final::Preview(text) => { self.clear_preview(); self.preview_text = text; }
+                        Final::Speech(text) => self.submit(Source::Speech, text.into()),
                     }
                 }
                 _ => (),
@@ -276,10 +321,18 @@ impl Desktop {
             };
             match ev {
                 Event::LocalModels(model, available) => {
+                    self.checks.observe(Probe::Local, available.len());
                     self.model = model;
                     self.local_models = available;
                 }
                 Event::PlanInfo(info) => {
+                    if self.plan.registration != info.registration || self.plan.catalog_matches_registration && !info.catalog_matches_registration {
+                        self.checks.invalidate_plan();
+                    }
+                    self.checks.observe(Probe::Registration, usize::from(info.registration.is_some()));
+                    if info.catalog_matches_registration {
+                        self.checks.observe(Probe::Plan, info.models.len());
+                    }
                     if self.plan.registration != info.registration
                         || !info.models.iter().any(|m| m.slug == self.plan_model)
                     {
@@ -307,6 +360,7 @@ impl Desktop {
                     }
                 }
                 Event::Done(r) => {
+                    self.checks.finish(r.is_ok());
                     self.active = None;
                     if let Err(e) = r {
                         self.task_failed(e);
@@ -332,19 +386,19 @@ impl Desktop {
         }
         if !self.queue.is_empty() {
             if self.mic.is_some() && !self.paused {
-                self.status = "Останавливаю".into();
+                self.echo_pause_ack = false;
                 self.control("PAUSE");
-                self.paused = true;
+                self.paused = self.mic.is_some();
                 self.last_poll = Instant::now()
             }
             if self.paused
-                && self.status != "Пауза"
+                && !self.echo_pause_ack
                 && self.last_poll.elapsed() > Duration::from_secs(2)
             {
                 self.disable();
                 self.error = "Микрофон остановлен для предотвращения эха".into()
             }
-            if !self.paused || self.status == "Пауза" {
+            if !self.paused || self.echo_pause_ack {
                 if self.speaker.is_none() {
                     match worker::speaker(ctx) {
                         Ok(p) => self.speaker = Some(p),
@@ -380,7 +434,7 @@ impl Desktop {
     }
     fn ring(&self, ui: &mut egui::Ui, size: f32) {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
-        let radius = size * (0.29 + 0.12 * self.level);
+        let radius = size * (0.29 + 0.12 * self.audio.level.unwrap_or(0.0));
         for i in 0..26 {
             let t = i as f32 / 25.;
             ui.painter().circle_stroke(
@@ -394,6 +448,11 @@ impl Desktop {
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll(ctx);
+        let preview_editor = egui::Id::new("local-preview-v5");
+        if self.clear_preview_editor {
+            ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(preview_editor));
+            self.clear_preview_editor = false;
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.stop();
             self.disable()
@@ -441,14 +500,22 @@ impl eframe::App for Desktop {
                             ));
                         }
                         ui.colored_label(
-                            if self.mic.is_some() {
+                            if self.audio.mic.capturing() {
                                 MINT
                             } else {
                                 C::LIGHT_GRAY
                             },
-                            format!("Микрофон · {}", self.status),
+                            format!("Микрофон · {}", self.audio.mic.label()),
                         );
                     });
+                });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(format!("Профиль: {}", self.prefs.style.label())).clicked() {
+                        self.silence_for_settings();
+                        self.draft_style = self.prefs.style;
+                        self.onboarding = true;
+                    }
+                    if self.prefs_error { ui.colored_label(C::LIGHT_RED, "Настройки не прочитаны или не сохранены. Профиль действует в этом окне."); }
                 });
                 ui.collapsing("Распознать текст с изображения · локально",|ui|self.vision.ui(ui));
                 ui.collapsing("Память проектов · только на этом устройстве", |ui| {
@@ -479,6 +546,8 @@ impl eframe::App for Desktop {
                     }
                 });
                 ui.collapsing("Интеллект · локально / ChatGPT",|ui|{
+                    ui.label(format!("Последние проверки в этом сеансе: Ollama · {} / Регистрация · {} / Каталог плана · {}", self.checks.label(Probe::Local), self.checks.label(Probe::Registration), self.checks.label(Probe::Plan)));
+                    ui.weak("Каталог показывает список моделей, а не работающий ответ модели.");
                     if let Some(extra)=extra_settings(&self.settings_result,&self.plan.label){ui.label(extra);}
                     ui.label(if self.plan.label.is_empty(){"Нажмите «Статус», чтобы проверить сохранённый вход."}else{&self.plan.label});
                     ui.label("Только введённый текст. Заметки, история и микрофон не отправляются. Платного резервного API нет.");
@@ -533,6 +602,13 @@ impl eframe::App for Desktop {
                     ui.colored_label(C::LIGHT_RED, &self.error);
                 }
                 ui.weak(self.plan_mode.explanation(self.profile.limits().llm));
+                if self.prefs.style == Style::Preview {
+                    ui.label("Черновик речи · только в ОЗУ, без отправки и истории");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.preview_text).id(preview_editor).hint_text("Введи или отредактируй локальный черновик").char_limit(presence::PREVIEW_LIMIT));
+                        if ui.button("Стереть").clicked() { self.clear_preview(); }
+                    });
+                }
                 if !self.partial.is_empty() {
                     ui.colored_label(MINT, &self.partial);
                 }
@@ -567,11 +643,11 @@ impl eframe::App for Desktop {
                 ui.add_space(9.);
                 ui.horizontal_wrapped(|ui| {
                     if ui
-                        .button(if self.mic.is_some() {
+                        .add_enabled(self.prefs.style != Style::Quiet && !self.onboarding, egui::Button::new(if self.mic.is_some() {
                             "Выключить микрофон"
                         } else {
                             "Слушать «Аврора»"
-                        })
+                        }))
                         .clicked()
                     {
                         if self.mic.is_some() {
@@ -580,7 +656,7 @@ impl eframe::App for Desktop {
                             self.activate(ctx, false)
                         }
                     }
-                    if ui.checkbox(&mut self.voice, "Озвучивать").changed() && !self.voice
+                    if ui.add_enabled(self.prefs.style != Style::Quiet && !self.onboarding, egui::Checkbox::new(&mut self.voice, "Озвучивать")).changed() && !self.voice
                     {
                         self.speaker = None;
                         self.playing = 0;
@@ -588,7 +664,11 @@ impl eframe::App for Desktop {
                         self.split = Sentences::default();
                         self.resume()
                     }
-                    ui.weak("F8  Удерживать для речи     Esc  Стоп");
+                    if self.prefs.style == Style::Quiet {
+                        ui.weak("Тихий профиль: микрофон, F8 и озвучивание выключены.");
+                    } else {
+                        ui.weak("F8  Удерживать для речи     Esc  Стоп");
+                    }
                 });
             });
         if !self.compact {
@@ -600,6 +680,7 @@ impl eframe::App for Desktop {
                     ui.style_mut().spacing.item_spacing.y = 10.;
                     ui.label(T::new("ЛОКАЛЬНАЯ МОДЕЛЬ · OLLAMA").small().color(MINT));
                     ui.label(&self.model);
+                    ui.weak(format!("Каталог: {}", self.checks.label(Probe::Local)));
                     ui.label(T::new("ОБЛАЧНАЯ МОДЕЛЬ · CHATGPT").small().color(MINT));
                     ui.label(self.cloud_model_label());
                     egui::ComboBox::from_id_salt("mode")
@@ -658,9 +739,9 @@ impl eframe::App for Desktop {
                         );
                     });
                 } else {
-                    if self.mic.is_some() {
+                    if let Some(level) = self.audio.level {
                         ui.add(
-                            egui::ProgressBar::new(self.level)
+                            egui::ProgressBar::new(level)
                                 .fill(MINT)
                                 .desired_height(4.),
                         );
@@ -693,6 +774,38 @@ impl eframe::App for Desktop {
                         });
                 }
             });
+        if self.onboarding {
+            egui::Window::new("Как пользоваться Авророй")
+                .collapsible(false)
+                .resizable(false)
+                .default_width(340.0)
+                .show(ctx, |ui| {
+                    ui.label("При запуске микрофон выключен. Каталоги проверяются только по твоей команде. Диктовка не отправляется в облако.");
+                    for style in [Style::Normal, Style::Preview, Style::Quiet] {
+                        ui.selectable_value(&mut self.draft_style, style, style.label());
+                    }
+                    ui.weak("После выбора: F8 для проверки микрофона, Voice Studio для выбора голоса, «Интеллект» для добровольной проверки подключения. Можно оставить всё выключенным.");
+                    ui.weak(match self.draft_style {
+                        Style::Normal => "Локальные голосовые команды после включения микрофона.",
+                        Style::Preview => "Речь попадает только в редактируемый черновик в памяти этого окна.",
+                        Style::Quiet => "Только клавиатура: без микрофона и озвучивания.",
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Применить").clicked() {
+                            if self.draft_style != self.prefs.style {
+                                self.silence_for_settings();
+                            }
+                            self.prefs = Preferences { style: self.draft_style, onboarded: true };
+                            self.prefs_error = self.prefs.save().is_err();
+                            self.onboarding = false;
+                        }
+                        if ui.button("Не сейчас").clicked() {
+                            self.draft_style = self.prefs.style;
+                            self.onboarding = false;
+                        }
+                    });
+                });
+        }
     }
 }
 fn main() -> eframe::Result {

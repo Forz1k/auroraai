@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use std::{path::PathBuf, time::Duration};
 use windows_sys::Win32::System::SystemInformation::*;
 pub mod intelligence;
+pub mod presence;
 pub use aurora_intelligence::{Choice, Mode};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub const HELP:&str="Время • Система • Запомни <текст> • Память • Найди <слово> • /forget <номер> CONFIRM • Журнал • Модель • 12 + 5. По умолчанию остальные вопросы получает локальная Ollama. Настройки ChatGPT: /chatgpt status, /chatgpt login, /chatgpt models. Облако принимает только явно введённый текст, не заметки. История по умолчанию выключена. Команды /history 30, /profile ключ=значение, /recall слово, /voice safe. Проектная память: /work help. Справка по командам — в README.";
@@ -48,6 +49,13 @@ fn clock() -> String {
         t.wHour, t.wMinute, t.wDay, t.wMonth, t.wYear
     )
 }
+fn data_dir() -> Result<PathBuf> {
+    std::env::var_os("AURORA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("AuroraAI")))
+        .ok_or_else(|| "Нет каталога данных".into())
+}
+
 pub struct Assistant {
     db: Connection,
     model: String,
@@ -61,10 +69,7 @@ impl Assistant {
         &self.model
     }
     pub fn open() -> Result<Self> {
-        let dir = std::env::var_os("AURORA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("AuroraAI")))
-            .ok_or("Нет каталога данных")?;
+        let dir = data_dir()?;
         std::fs::create_dir_all(&dir)?;
         Self::with_store(
             Connection::open(dir.join("assistant.db"))?,

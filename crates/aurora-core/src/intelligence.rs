@@ -12,6 +12,7 @@ pub struct Info {
     pub registration: Option<String>,
     pub label: String,
     pub models: Vec<Model>,
+    pub catalog_matches_registration: bool,
     pub limited: bool,
     pub accounts: Vec<(String, String)>,
 }
@@ -87,9 +88,11 @@ impl Store {
         } else {
             "только вход, план недоступен"
         };
+        let catalog_matches_registration = self.catalog_id.as_deref() == Some(&s.client_id) && s.signed_in();
         Ok(Info {
             registration: Some(s.client_id.clone()),
-            models: if self.catalog_id.as_deref() == Some(&s.client_id) && s.signed_in() {
+            catalog_matches_registration,
+            models: if catalog_matches_registration {
                 self.models.clone()
             } else {
                 vec![]

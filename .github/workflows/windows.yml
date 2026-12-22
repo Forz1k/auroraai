@@ -18,8 +18,8 @@ jobs:
       - name: Upload verified portable QA candidate (not a release)
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-portable-V4-local-preview
-          path: dist/Aurora-portable-V4-local-preview.zip
+          name: Aurora-portable-V5-presence-preview
+          path: dist/Aurora-portable-V5-presence-preview.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 7

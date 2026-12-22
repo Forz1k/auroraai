@@ -55,7 +55,7 @@ start "" "%~dp0aurora-desktop.exe"
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source commit' }
     $tree = (git -C $root rev-parse 'HEAD^{tree}').Trim()
     if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source tree' }
-    [ordered]@{candidate='V4-local-preview'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
+    [ordered]@{candidate='V5-presence-preview'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
     $leaves = @(Get-ChildItem -LiteralPath $stage.FullName -Recurse -File | Sort-Object FullName)
     $leaves | ForEach-Object { $rel=$_.FullName.Substring($stage.FullName.Length + 1).Replace('\','/'); "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel" } | Set-Content -LiteralPath "$($stage.FullName)/SHA256SUMS.txt" -Encoding ascii
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -99,7 +99,7 @@ start "" "%~dp0aurora-desktop.exe"
     $deleted = & $cli '/work delete qa #2 color CONFIRM'
     if ($LASTEXITCODE -ne 0 -or $deleted -notmatch 'Удалено') { throw 'Packaged project memory delete failed' }
     Write-Output 'Extracted CLI: project create, guarded update, scoped export and confirmed delete verified.'
-    $zip = Join-Path $dist.FullName 'Aurora-portable-V4-local-preview.zip'
+    $zip = Join-Path $dist.FullName 'Aurora-portable-V5-presence-preview.zip'
     Copy-Item -LiteralPath "$temp/archive.zip" -Destination $zip -Force
     Get-FileHash -LiteralPath $zip -Algorithm SHA256
 } finally {

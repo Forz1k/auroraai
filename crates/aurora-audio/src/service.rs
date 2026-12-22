@@ -1,5 +1,5 @@
 use super::{mic::Input, vosk::Engine, Result};
-use aurora_audio::{Activity, Gate};
+use aurora_audio::{Activity, Gate, WakeIndicator};
 use std::{
     io::BufRead,
     sync::mpsc::{self, TryRecvError},
@@ -12,6 +12,7 @@ pub struct Decoder {
     pub service: bool,
     pub direct: bool,
     vad: Activity,
+    wake_indicator: WakeIndicator,
     now: u64,
     previous: String,
     prefix: Vec<i16>,
@@ -25,6 +26,7 @@ impl Decoder {
             service,
             direct,
             vad: Activity::default(),
+            wake_indicator: WakeIndicator::default(),
             now: 0,
             previous: String::new(),
             prefix: Vec::with_capacity(48000),
@@ -34,6 +36,7 @@ impl Decoder {
     pub fn reset(&mut self) {
         self.engine.reset();
         self.gate.reset();
+        self.wake_indicator = WakeIndicator::default();
         self.previous.clear();
         self.prefix.clear();
         self.speech = false;
@@ -41,6 +44,11 @@ impl Decoder {
     }
     pub fn frame(&mut self, pcm: &[i16]) -> Result<bool> {
         self.now += pcm.len() as u64;
+        if self.service && !self.direct {
+            if let Some(status) = self.wake_indicator.changed(&self.gate, self.now) {
+                println!("STATUS {status}");
+            }
+        }
         let active = self.vad.update(pcm);
         if !self.direct && (active || !self.prefix.is_empty()) && self.prefix.len() < 48000 {
             self.prefix.extend_from_slice(pcm);
@@ -115,11 +123,17 @@ impl Decoder {
                 confidence = confidence.min(json["result"][i]["conf"].as_f64().unwrap_or_default());
             }
         }
-        if let Some(cmd) = if self.direct {
+        let cmd = if self.direct {
             Some(text)
         } else {
             self.gate.accept(text, confidence, self.now)
-        } {
+        };
+        if self.service && !self.direct {
+            if let Some(status) = self.wake_indicator.changed(&self.gate, self.now) {
+                println!("STATUS {status}");
+            }
+        }
+        if let Some(cmd) = cmd {
             if self.service {
                 println!("FINAL {cmd}")
             } else {
@@ -127,12 +141,8 @@ impl Decoder {
             }
             return Ok(true);
         }
-        if self.gate.active(self.now) {
-            if self.service {
-                println!("STATUS ACTIVE")
-            } else {
-                eprintln!("Слушаю команду")
-            }
+        if !self.service && self.gate.active(self.now) {
+            eprintln!("Слушаю команду")
         }
         Ok(false)
     }
@@ -150,6 +160,7 @@ pub fn run(mut decoder: Decoder, device: Option<&str>, paused: bool) -> Result<(
     let mut paused = paused;
     let mut input: Option<Input> = None;
     let mut retry = Instant::now();
+    let mut recovering_packet_loss = false;
     if paused {
         println!("STATUS PAUSED")
     }
@@ -189,6 +200,7 @@ pub fn run(mut decoder: Decoder, device: Option<&str>, paused: bool) -> Result<(
             match Input::open(device) {
                 Ok(stream) => {
                     input = Some(stream);
+                    recovering_packet_loss = false;
                     println!(
                         "STATUS {}",
                         if decoder.direct {
@@ -210,10 +222,16 @@ pub fn run(mut decoder: Decoder, device: Option<&str>, paused: bool) -> Result<(
         let lost = stream.dropped();
         if lost > 0 {
             println!("STATUS LOST {lost}");
+            recovering_packet_loss = true;
             decoder.reset();
         }
         match stream.poll() {
             Ok(Some(block)) => {
+                if recovering_packet_loss {
+                    // Input really delivered another block; a level is not a lifecycle acknowledgement.
+                    println!("STATUS {}", if decoder.direct { "DIRECT" } else { "LISTENING" });
+                    recovering_packet_loss = false;
+                }
                 decoder.frame(&block)?;
             }
             Ok(None) => {}
