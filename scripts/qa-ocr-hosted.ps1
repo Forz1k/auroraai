@@ -51,8 +51,11 @@ try {
     $fixtures=Join-Path $root 'crates/aurora-vision/tests/fixtures'
     function Check-Ocr($lang,$file,$code,$match){
         $output=(& $cli '--ocr-file' $lang $file 2>&1 | Out-String).Trim()
-        if ($LASTEXITCODE -ne $code -or $output -notmatch $match){throw "OCR $lang expected exit $code / $match; actual $LASTEXITCODE / $output"}
+        $actualExit=$LASTEXITCODE
+        if ($actualExit -ne $code -or $output -notmatch $match){throw "OCR $lang expected exit $code / $match; actual $actualExit / $output"}
         Write-Output "OCR $lang expected exit $code / ${match}: PASS"
+        # The checked negative exit is expected, not a workflow failure.
+        $global:LASTEXITCODE=0
     }
     Check-Ocr 'eng' "$fixtures/eng.png" 0 '^AURORA LOCAL 42$'
     Check-Ocr 'rus' "$fixtures/rus.png" 0 '^АВРОРА ТЕКСТ 42$'
@@ -105,3 +108,8 @@ try {
     if($own -and (Split-Path $engine -Parent) -eq $pf -and (Split-Path $engine -Leaf) -eq 'AuroraAI-OCR-5.5.6'){Remove-Item -LiteralPath $engine -Recurse -Force}
     if((Split-Path $temp -Parent) -eq $env:RUNNER_TEMP -and (Split-Path $temp -Leaf) -match '^[a-f0-9]{32}$'){Remove-Item -LiteralPath $temp -Recurse -Force}
 }
+
+# Reached only if every positive/negative assertion passed and finally completed.
+if ((Test-Path -LiteralPath $engine) -or (Test-Path -LiteralPath $temp)){throw 'Hosted OCR fixture cleanup incomplete'}
+Write-Output 'HOSTED_OCR_QA_COMPLETE: all nine assertions and both fixture cleanups passed.'
+exit 0
