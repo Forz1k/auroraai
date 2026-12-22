@@ -46,7 +46,7 @@ pub(super) fn unhex<const N: usize>(s: &str) -> io::Result<Zeroizing<[u8; N]>> {
         }
     }
     let mut out = Zeroizing::new([0; N]);
-    for (i, p) in s.as_bytes().chunks_exact(2).enumerate() {
+    for (i, p) in s.as_bytes().as_chunks::<2>().0.iter().enumerate() {
         out[i] = (digit(p[0])? << 4) | digit(p[1])?;
     }
     Ok(out)
