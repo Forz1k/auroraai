@@ -37,7 +37,7 @@ fn physical_memory() -> Result<MEMORYSTATUSEX> {
     Ok(m)
 }
 pub fn system() -> Result<String> {
-    let m=physical_memory()?;
+    let m = physical_memory()?;
     Ok(format!(
         "ОЗУ занята на {}%. Свободно {:.1} из {:.1} ГиБ. Доступно потоков CPU — {}.",
         m.dwMemoryLoad,
@@ -120,7 +120,8 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
         q: &str,
         mut emit: impl FnMut(&str) -> bool,
     ) -> Result<()> {
-        if local::game::is_command(q) || local::actions::is_command(q)
+        if local::game::is_command(q)
+            || local::actions::is_command(q)
             || q.split_whitespace()
                 .next()
                 .is_some_and(|s| s.eq_ignore_ascii_case("/personality"))
@@ -202,7 +203,7 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
             return Err("Допустимо от 1 до 8192 байт".into());
         }
         if local::game::is_command(q) {
-            let report=self.game.command(source,q)?;
+            let report = self.game.command(source, q)?;
             emit(report).await;
             return Ok(());
         }
@@ -565,17 +566,25 @@ mod personality_payload_tests {
 mod game_privacy_tests {
     use super::*;
     #[test]
-    fn explicitly_aimed_at_plan_still_local_no_db_writes_or_model_history(){
-        let mut a=Assistant::new(Connection::open_in_memory().unwrap(),"fixture".into()).unwrap();
-        let db_writes=|a:&Assistant|a.db.query_row("SELECT total_changes()",[],|row|row.get::<_,i64>(0)).unwrap();
-        let before=db_writes(&a);
-        let mut out=String::new();
-        for cmd in ["/game start","/game summary","/game stop"]{
-            a.ask_plan("not-real",cmd,|msg|{out.push_str(msg);true}).unwrap();
+    fn explicitly_aimed_at_plan_still_local_no_db_writes_or_model_history() {
+        let mut a =
+            Assistant::new(Connection::open_in_memory().unwrap(), "fixture".into()).unwrap();
+        let db_writes = |a: &Assistant| {
+            a.db.query_row("SELECT total_changes()", [], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        let before = db_writes(&a);
+        let mut out = String::new();
+        for cmd in ["/game start", "/game summary", "/game stop"] {
+            a.ask_plan("not-real", cmd, |msg| {
+                out.push_str(msg);
+                true
+            })
+            .unwrap();
         }
         assert!(out.contains("Сессия начата") && out.contains("Сессия остановлена"));
         assert!(a.history.iter().all(Vec::is_empty));
-        assert_eq!(before,db_writes(&a));
-        assert!(a.game.command(Source::Keyboard,"/game summary").is_err());
+        assert_eq!(before, db_writes(&a));
+        assert!(a.game.command(Source::Keyboard, "/game summary").is_err());
     }
 }

@@ -133,8 +133,10 @@ mod api {
 }
 
 #[cfg(windows)]
-pub(super) fn own_bytes()->Option<(u64,u64)> {
-    api::own().ok().map(|m|(m.working_set as u64,m.private_commit as u64))
+pub(super) fn own_bytes() -> Option<(u64, u64)> {
+    api::own()
+        .ok()
+        .map(|m| (m.working_set as u64, m.private_commit as u64))
 }
 
 pub(super) fn snapshot() -> Result<String> {

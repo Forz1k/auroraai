@@ -192,7 +192,9 @@ impl Runtime {
         mode: Mode,
         background: bool,
     ) -> Result<Task, &'static str> {
-        if background && super::local::game::is_command(&q) {return Err("Игровые измерения требуют ручной команды");}
+        if background && super::local::game::is_command(&q) {
+            return Err("Игровые измерения требуют ручной команды");
+        }
         if background && super::local::actions::is_command(&q) {
             return Err("План требует явного действия пользователя");
         }
@@ -359,20 +361,43 @@ mod provider_entry_tests {
     }
     #[test]
     fn game_session_bypasses_model_events_rejects_background_and_speech() {
-        let rt=Runtime::with(Ok(app()),Arc::new(||{}));
-        let mode=Mode::ChatGpt(crate::Choice{registration:"not-connected".into(),model:"fixture".into(),continue_cloud:true});
-        assert!(rt.submit_routed(Source::Keyboard,"/game start".into(),Profile::Balanced,mode.clone(),true).is_err());
-        let run=|source,q|offline_answer(&rt,source,q,mode.clone());
-        assert!(run(Source::Speech,"/game start").iter().any(|e|matches!(e,Event::Done(Err(_)))));
-        let start=run(Source::Keyboard,"/game start");
-        assert!(start.iter().any(|e|matches!(e,Event::Part(s) if s.starts_with("Сессия начата"))));
-        assert!(start.iter().any(|e|matches!(e,Event::Done(Ok(())))));
-        assert!(start.iter().any(|e|matches!(e,Event::GameState(true))));
-        let report=run(Source::Keyboard,"/game stop");
-        assert!(report.iter().any(|e|matches!(e,Event::Part(s) if s.contains("остановлена"))));
-        assert!(report.iter().any(|e|matches!(e,Event::GameState(false))));
-        assert!(!start.iter().chain(&report).any(|e|matches!(e,Event::Actions(_)|Event::PlanInfo(_)|Event::LocalModels(..))));
-        assert!(run(Source::Keyboard,"/game status").iter().any(|e|matches!(e,Event::Part(s) if s.contains("не запущена"))));
+        let rt = Runtime::with(Ok(app()), Arc::new(|| {}));
+        let mode = Mode::ChatGpt(crate::Choice {
+            registration: "not-connected".into(),
+            model: "fixture".into(),
+            continue_cloud: true,
+        });
+        assert!(rt
+            .submit_routed(
+                Source::Keyboard,
+                "/game start".into(),
+                Profile::Balanced,
+                mode.clone(),
+                true
+            )
+            .is_err());
+        let run = |source, q| offline_answer(&rt, source, q, mode.clone());
+        assert!(run(Source::Speech, "/game start")
+            .iter()
+            .any(|e| matches!(e, Event::Done(Err(_)))));
+        let start = run(Source::Keyboard, "/game start");
+        assert!(start
+            .iter()
+            .any(|e| matches!(e,Event::Part(s) if s.starts_with("Сессия начата"))));
+        assert!(start.iter().any(|e| matches!(e, Event::Done(Ok(())))));
+        assert!(start.iter().any(|e| matches!(e, Event::GameState(true))));
+        let report = run(Source::Keyboard, "/game stop");
+        assert!(report
+            .iter()
+            .any(|e| matches!(e,Event::Part(s) if s.contains("остановлена"))));
+        assert!(report.iter().any(|e| matches!(e, Event::GameState(false))));
+        assert!(!start.iter().chain(&report).any(|e| matches!(
+            e,
+            Event::Actions(_) | Event::PlanInfo(_) | Event::LocalModels(..)
+        )));
+        assert!(run(Source::Keyboard, "/game status")
+            .iter()
+            .any(|e| matches!(e,Event::Part(s) if s.contains("не запущена"))));
     }
 
     #[test]

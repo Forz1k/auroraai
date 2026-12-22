@@ -34,10 +34,10 @@ const BLUE: C = C::from_rgb(143, 171, 255);
 #[path = "desktop/action_editor.rs"]
 mod action_editor;
 struct Desktop {
-    game_result:String,
-    game_open:bool,
-    game_job:bool,
-    game_active:Option<bool>,
+    game_result: String,
+    game_open: bool,
+    game_job: bool,
+    game_active: Option<bool>,
     actions: action_editor::Editor,
     actions_job: bool,
     rt: Runtime,
@@ -98,10 +98,10 @@ impl Desktop {
             onboarded: false,
         });
         Self {
-            game_result:String::new(),
-            game_open:false,
-            game_job:false,
-            game_active:Some(false),
+            game_result: String::new(),
+            game_open: false,
+            game_job: false,
+            game_active: Some(false),
             actions: Default::default(),
             actions_job: false,
             vision: Default::default(),
@@ -225,7 +225,11 @@ impl Desktop {
                 turn.stop();
             }
         }
-        if self.active.is_some() && self.game_job {self.game_active=None; self.game_result="Ожидание результата прекращено. «Состояние» проверит, активна ли сессия.".into();}
+        if self.active.is_some() && self.game_job {
+            self.game_active = None;
+            self.game_result =
+                "Ожидание результата прекращено. «Состояние» проверит, активна ли сессия.".into();
+        }
         if self.active.is_some() && self.actions_job {
             self.actions
                 .output
@@ -244,8 +248,9 @@ impl Desktop {
         if q.trim().is_empty() {
             return;
         }
-        if src!=Source::Keyboard && aurora_core::local::game::is_command(&q){
-            self.error="Игровая диагностика доступна только вручную.".into(); return;
+        if src != Source::Keyboard && aurora_core::local::game::is_command(&q) {
+            self.error = "Игровая диагностика доступна только вручную.".into();
+            return;
         }
         if self.busy() {
             self.stop()
@@ -273,21 +278,29 @@ impl Desktop {
             registration: self.plan.registration.clone().unwrap_or_default(),
             model: self.plan_model.clone(),
         };
-        let mode = if aurora_core::local::game::is_command(&q) { Mode::Local } else {match self.plan_mode {
-            Routing::Hybrid => Mode::Hybrid(choice),
-            Routing::ChatGpt => Mode::ChatGpt(choice),
-            Routing::Local => Mode::Local,
-        }};
+        let mode = if aurora_core::local::game::is_command(&q) {
+            Mode::Local
+        } else {
+            match self.plan_mode {
+                Routing::Hybrid => Mode::Hybrid(choice),
+                Routing::ChatGpt => Mode::ChatGpt(choice),
+                Routing::Local => Mode::Local,
+            }
+        };
         let first = q.split_whitespace().next().unwrap_or("");
         self.actions_job = aurora_core::local::actions::is_command(&q);
-        self.game_job=aurora_core::local::game::is_command(&q);
+        self.game_job = aurora_core::local::game::is_command(&q);
         self.work_job = first.eq_ignore_ascii_case("/work");
-        self.settings_job = self.game_job || self.actions_job
+        self.settings_job = self.game_job
+            || self.actions_job
             || self.work_job
             || first.eq_ignore_ascii_case("/chatgpt")
             || first.eq_ignore_ascii_case("/ollama")
             || first.eq_ignore_ascii_case("/personality");
-        if self.game_job {self.game_open=true; self.game_result.clear();} else if self.actions_job {
+        if self.game_job {
+            self.game_open = true;
+            self.game_result.clear();
+        } else if self.actions_job {
             self.actions.open = true;
             self.actions.output.clear();
             self.actions.preview = None;
@@ -309,7 +322,9 @@ impl Desktop {
     fn task_failed(&mut self, e: String) {
         self.request_failed = true;
         self.checks.finish(false);
-        if self.game_job {self.game_result=e;} else if self.actions_job {
+        if self.game_job {
+            self.game_result = e;
+        } else if self.actions_job {
             self.actions.output.push_str(&format!("\nОшибка: {e}"));
         } else if self.work_job {
             self.work_result = e;
@@ -408,7 +423,7 @@ impl Desktop {
                     }
                     self.actions.preview = p;
                 }
-                Event::GameState(active)=>self.game_active=Some(active),
+                Event::GameState(active) => self.game_active = Some(active),
                 Event::Part(s) if self.game_job => self.game_result.push_str(&s),
                 Event::Part(s) if self.actions_job => {
                     self.actions.output.push_str(&s);
@@ -546,7 +561,9 @@ impl Desktop {
 
     fn snapshot(&self) -> surface::Snapshot<'_> {
         let last = self.log.last();
-        let text_received = if self.game_job { !self.game_result.is_empty() } else if self.work_job {
+        let text_received = if self.game_job {
+            !self.game_result.is_empty()
+        } else if self.work_job {
             !self.work_result.is_empty()
         } else if self.settings_job {
             !self.settings_result.is_empty()
@@ -568,7 +585,11 @@ impl Desktop {
             failure: self.request_failed
                 || turn_failed
                 || !self.error.is_empty() && self.error != "Остановлено",
-            route: if self.game_job && self.active.is_some(){Routing::Local}else{self.plan_mode},
+            route: if self.game_job && self.active.is_some() {
+                Routing::Local
+            } else {
+                self.plan_mode
+            },
             models_allowed: self.profile.limits().llm,
         }
     }

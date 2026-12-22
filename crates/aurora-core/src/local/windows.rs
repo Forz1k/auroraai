@@ -162,7 +162,12 @@ pub(super) fn snapshot() -> Result<(u64, u64)> {
         return Err(std::io::Error::last_os_error().into());
     }
     let as_num = |t: FILETIME| ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64;
-    Ok((as_num(idle), as_num(kernel).checked_add(as_num(user)).ok_or("Недопустимый счётчик CPU")?))
+    Ok((
+        as_num(idle),
+        as_num(kernel)
+            .checked_add(as_num(user))
+            .ok_or("Недопустимый счётчик CPU")?,
+    ))
 }
 pub async fn load() -> Result<String> {
     let (idle, total) = snapshot()?;
