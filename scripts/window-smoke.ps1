@@ -2,29 +2,32 @@
 $ErrorActionPreference='Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $previous = $env:AURORA_HOME
-$env:AURORA_HOME = "$root/target/qa-window"
+$p=$null; $owned=$null; $problem=$null; $closeError=$null
+. "$PSScriptRoot/owned-window-qa.ps1"
+$exe=[IO.Path]::GetFullPath("$root/target/release/aurora-desktop.exe")
 try {
-    $p = Start-Process -FilePath "$root/target/release/aurora-desktop.exe" -PassThru
-    for ($i=0; $i -lt 100; $i++) {
-        Start-Sleep -Milliseconds 100
-        $p.Refresh()
-        if ($p.HasExited) { throw "Early exit $($p.ExitCode)" }
-        if ($p.MainWindowTitle -eq "Aurora AI" -and $p.Responding) { break }
-    }
-    if ($p.MainWindowTitle -ne 'Aurora AI' -or !$p.Responding) { throw "No responsive Aurora window $($p.MainWindowTitle)" }
+    $env:AURORA_HOME=Join-Path "$root/target/qa-window" ([guid]::NewGuid().ToString())
+    $p=Start-Process -FilePath $exe -PassThru
+    $owned=New-AuroraQaIdentity $p $exe
+    $h=Wait-AuroraQaWindow $owned
     Start-Sleep -Seconds 2
     $p.Refresh()
     $start = $p.TotalProcessorTime.TotalMilliseconds
     $timer = [Diagnostics.Stopwatch]::StartNew()
     Start-Sleep -Seconds 5
     $p.Refresh()
-    [pscustomobject]@{
-        Responsive = $p.Responding
+    if($p.HasExited -or [AuroraQaWindowsV1]::Read($owned.Id).Root -ne $h){throw 'Aurora root changed during measurement'}
+    $measurement=[pscustomobject]@{
+        RootPresent = $true
         WorkingSetBytes = $p.WorkingSet64
         CpuMilliseconds = ($p.TotalProcessorTime.TotalMilliseconds - $start)
         ElapsedMilliseconds = $timer.ElapsedMilliseconds
-    } | ConvertTo-Json
-} finally {
-    if ($p -and !$p.HasExited) { $null = $p.CloseMainWindow(); $null = $p.WaitForExit(5000) }
-    $env:AURORA_HOME = $previous
+    }
+} catch { $problem=$_.Exception.Message }
+finally {
+    try { if($owned){Stop-AuroraQaWindow $owned} }
+    catch{ $closeError=$_.Exception.Message }
+    finally { $env:AURORA_HOME=$previous; if($p){$p.Dispose()} }
 }
+if($problem -or $closeError){throw "Desktop smoke: measurement=[$problem]; close=[$closeError]"}
+$measurement | ConvertTo-Json

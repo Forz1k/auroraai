@@ -9,6 +9,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: rustup component add clippy rustfmt
+      - name: Compile QA-only window helper and check receipt semantics (no desktop claim)
+        shell: pwsh
+        run: ./scripts/qa-window-contract.ps1
       - name: Format, lint, test, build and verify extracted ZIP
         shell: pwsh
         run: ./scripts/qa.ps1
