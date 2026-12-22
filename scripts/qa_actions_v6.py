@@ -179,10 +179,13 @@ class Wiring(unittest.TestCase):
             self.assertNotIn(forbidden, routine)
 
     def test_packaged_candidate_and_archive_identity(self):
-        name = "Aurora-portable-V6.2-reviewed-utilities.zip"
+        name = "Aurora-portable-V6.3-siwc-diagnostics.zip"
         for path in ["README.md", ".github/workflows/windows.yml", "scripts/package.ps1", "scripts/qa-ocr-hosted.ps1"]:
             self.assertIn(name, (ROOT / path).read_text(encoding="utf-8"))
-        self.assertIn("docs/ACTIONS_V6.md", (ROOT / "scripts/package.ps1").read_text(encoding="utf-8"))
+        package = (ROOT / "scripts/package.ps1").read_text(encoding="utf-8")
+        self.assertIn("docs/ACTIONS_V6.md", package)
+        self.assertIn("docs/SIWC_HTTP_RECEIPT.md", package)
+        self.assertIn("candidate='V6.3-siwc-diagnostics'", package)
 
 
 if __name__ == "__main__":

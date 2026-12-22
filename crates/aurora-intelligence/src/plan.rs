@@ -211,6 +211,14 @@ impl Sse {
         Ok(out)
     }
 }
+// Keep the exact public HTTP request buildable in a local, credential-free contract test.
+fn text_request(client: &reqwest::Client, access_token: &str, body: &Value) -> reqwest::RequestBuilder {
+    client.post("https://api.openai.com/v1/responses")
+        .bearer_auth(access_token)
+        .header("Accept", "text/event-stream")
+        .json(body)
+}
+
 /// Existing clients keep the exact pre-personality payload.
 pub async fn stream<F: Future<Output = bool>>(
     s: &Session,
@@ -231,11 +239,8 @@ pub async fn stream_with_style<F: Future<Output = bool>>(
     emit: impl FnMut(String) -> F,
 ) -> std::result::Result<(), StreamError> {
     authorized(s)?;
-    let r = client()?
-        .post("https://api.openai.com/v1/responses")
-        .bearer_auth(&s.access_token)
-        .header("Accept", "text/event-stream")
-        .json(&payload(model, q, history, style)?)
+    let body = payload(model, q, history, style)?;
+    let r = text_request(&client()?, &s.access_token, &body)
         .send()
         .await
         .map_err(|_| "Не удалось подключиться к Responses API")?;
@@ -249,20 +254,21 @@ async fn consume_stream<F: Future<Output = bool>>(
     let mut meta = wire::Meta::new(code, r.headers());
     if code != 200 || !meta.is_sse() {
         // Never display raw bodies. Bound error inspection separately, and do
-        // not wait for an unmarked 200 streaming/HTML body to finish.
+        // not wait for an unmarked 200 body to finish. A rejected prefix is never model output.
         let body = if code != 200 || meta.is_json() {
             tokio::time::timeout(std::time::Duration::from_secs(2), bounded(r, 32_768))
                 .await
                 .ok()
                 .and_then(|v| v.ok())
         } else {
+            meta.inspect_rejected_prefix(&mut r).await;
             None
         };
         meta.classify(body.as_deref());
         let reason = if code != 200 {
             http_error(code, body.as_deref().unwrap_or_default())
         } else {
-            "Сервер не предоставил SSE-поток. Ответ не засчитан; повторной отправки не было."
+            "Ответ HTTP не обозначен однозначно как SSE. Результат не засчитан; повторной отправки не было."
         };
         return Err(StreamError::http(reason, &meta));
     }
@@ -385,6 +391,23 @@ mod tests {
         assert_ne!(http_error(403, b""), LIMIT);
     }
     #[test]
+    fn typed_request_build_matches_the_public_http_contract_without_sending() {
+        let body=payload("fixture-model","fixture only",&CloudConversation::default(),Personality::default()).unwrap();
+        let http=client().unwrap();
+        let req=text_request(&http,"fixture-only",&body).build().unwrap();
+        assert_eq!(req.method(),reqwest::Method::POST);
+        assert_eq!(req.url().as_str(),"https://api.openai.com/v1/responses");
+        let headers=req.headers();
+        assert_eq!(headers["accept"],"text/event-stream");
+        assert_eq!(headers["content-type"],"application/json");
+        assert_eq!(headers["authorization"],"Bearer fixture-only");
+        assert!(!headers.contains_key("cookie"));
+        let encoded=req.body().unwrap().as_bytes().unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(encoded).unwrap(),body);
+        assert!(!encoded.windows(b"fixture-only".len()).any(|x|x==b"fixture-only"));
+    }
+
+    #[test]
     fn request_contract() {
         let p = payload(
             "gpt-example",
@@ -468,6 +491,59 @@ mod transport_tests {
         }
         let (r, text) = run(200, &[], "", RAW).await;
         assert!(r.is_err() && text.is_empty());
+    }
+    #[tokio::test]
+    async fn rejected_prefix_never_becomes_an_answer_or_a_raw_diagnostic() {
+        for (body, shape) in [
+            ("", "пустое тело (EOF)"),
+            (RAW, "префикс поля SSE"),
+            ("event: response.completed\n\n", "префикс поля SSE"),
+            ("\u{feff} \n data: synthetic-private", "префикс поля SSE"),
+            ("  <html>synthetic-private</html>", "префикс разметки"),
+            ("{\"private\":\"synthetic-private\"}", "JSON-подобный префикс"),
+            ("synthetic-private", "неопределённый префикс (EOF)"),
+            ("0123456789012345678901234567890123456789012345678901234567890123data: synthetic-private", "предел диагностического префикса"),
+        ] {
+            let (r, emitted) = run(200, &[], "private-id", body).await;
+            let error = r.unwrap_err();
+            assert!(emitted.is_empty() && !error.pauses_plan());
+            let shown = format!("{error} {error:?}");
+            assert!(shown.contains(shape) && shown.contains("отсутствует"));
+            assert!(!shown.contains("synthetic-private") && !shown.contains("private-id") && !shown.contains("Добрый день"));
+        }
+    }
+
+    #[tokio::test]
+    async fn unmarked_slow_body_stops_without_reading_to_eof_or_sending_twice() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use std::time::Duration;
+        // A loopback-only fake HTTP server, with no credential or inference endpoint.
+        let listener=TcpListener::bind(("127.0.0.1",0)).await.unwrap();
+        let addr=listener.local_addr().unwrap();
+        let client=reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(10)).build().unwrap();
+        let send=client.get(format!("http://{addr}/fixture")).send();
+        let headers_only=async {
+            let (mut socket,_)=listener.accept().await.unwrap();
+            let mut request=Vec::new();
+            while !request.windows(4).any(|w|w==b"\r\n\r\n") {
+                let mut buf=[0u8;256];
+                let n=socket.read(&mut buf).await.unwrap();
+                assert!(n>0 && request.len()+n<=2048);
+                request.extend_from_slice(&buf[..n]);
+            }
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n").await.unwrap();
+            socket
+        };
+        let (response,_held_open)=tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(send,headers_only)
+        }).await.unwrap();
+        let resp=response.unwrap();
+        let err=tokio::time::timeout(Duration::from_secs(3),consume_stream(resp, |_| -> std::future::Ready<bool> {
+            panic!("body probe called the model-answer callback")
+        })).await.unwrap().unwrap_err();
+        assert!(err.to_string().contains("первый байт не получен"));
+        assert!(tokio::time::timeout(Duration::from_millis(30),listener.accept()).await.is_err());
     }
     #[tokio::test]
     async fn errors_include_only_allowlisted_shape_code_id_and_preserve_quota_policy() {

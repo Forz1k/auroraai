@@ -17,7 +17,7 @@ try {
     foreach ($bin in 'aurora-cli','aurora-desktop','aurora-listen','aurora-voice-studio') {
         Copy-Item -LiteralPath "$ReleaseDir/$bin.exe" -Destination $stage.FullName
     }
-    foreach ($path in 'scripts/install-speech.ps1','models/manifests/vosk-model-small-ru-0.22.json','docs/VOICE_A_V3.md','docs/INTELLIGENCE_V3.md','docs/ROADMAP_V3_V9.md','docs/VISION_V4.md','docs/ACTIONS_V6.md') {
+    foreach ($path in 'scripts/install-speech.ps1','models/manifests/vosk-model-small-ru-0.22.json','docs/VOICE_A_V3.md','docs/INTELLIGENCE_V3.md','docs/ROADMAP_V3_V9.md','docs/VISION_V4.md','docs/ACTIONS_V6.md','docs/SIWC_HTTP_RECEIPT.md') {
         $dest = Join-Path $stage.FullName $path
         New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
         Copy-Item -LiteralPath "$root/$path" -Destination $dest
@@ -55,7 +55,7 @@ start "" "%~dp0aurora-desktop.exe"
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source commit' }
     $tree = (git -C $root rev-parse 'HEAD^{tree}').Trim()
     if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source tree' }
-    [ordered]@{candidate='V6.2-reviewed-utilities'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
+    [ordered]@{candidate='V6.3-siwc-diagnostics'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
     $leaves = @(Get-ChildItem -LiteralPath $stage.FullName -Recurse -File | Sort-Object FullName)
     $leaves | ForEach-Object { $rel=$_.FullName.Substring($stage.FullName.Length + 1).Replace('\','/'); "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel" } | Set-Content -LiteralPath "$($stage.FullName)/SHA256SUMS.txt" -Encoding ascii
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -139,7 +139,7 @@ start "" "%~dp0aurora-desktop.exe"
     if ($LASTEXITCODE -ne 0 -or $legacyLaunch -notmatch 'Ничего не запущено' -or $legacyLaunch -notmatch '/actions preview запусти блокнот') { throw 'Legacy shortcut bypassed review' }
     $utilitySpeech = 'запусти калькулятор CONFIRM' | & $cli --speech 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0 -or $utilitySpeech -notmatch 'Недоступно голосом') { throw 'Legacy utility speech gate failed' }
-    $zip = Join-Path $dist.FullName 'Aurora-portable-V6.2-reviewed-utilities.zip'
+    $zip = Join-Path $dist.FullName 'Aurora-portable-V6.3-siwc-diagnostics.zip'
     Copy-Item -LiteralPath "$temp/archive.zip" -Destination $zip -Force
     Get-FileHash -LiteralPath $zip -Algorithm SHA256
 } finally {
