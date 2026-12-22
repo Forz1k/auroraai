@@ -212,8 +212,13 @@ impl Sse {
     }
 }
 // Keep the exact public HTTP request buildable in a local, credential-free contract test.
-fn text_request(client: &reqwest::Client, access_token: &str, body: &Value) -> reqwest::RequestBuilder {
-    client.post("https://api.openai.com/v1/responses")
+fn text_request(
+    client: &reqwest::Client,
+    access_token: &str,
+    body: &Value,
+) -> reqwest::RequestBuilder {
+    client
+        .post("https://api.openai.com/v1/responses")
         .bearer_auth(access_token)
         .header("Accept", "text/event-stream")
         .json(body)
@@ -392,19 +397,27 @@ mod tests {
     }
     #[test]
     fn typed_request_build_matches_the_public_http_contract_without_sending() {
-        let body=payload("fixture-model","fixture only",&CloudConversation::default(),Personality::default()).unwrap();
-        let http=client().unwrap();
-        let req=text_request(&http,"fixture-only",&body).build().unwrap();
-        assert_eq!(req.method(),reqwest::Method::POST);
-        assert_eq!(req.url().as_str(),"https://api.openai.com/v1/responses");
-        let headers=req.headers();
-        assert_eq!(headers["accept"],"text/event-stream");
-        assert_eq!(headers["content-type"],"application/json");
-        assert_eq!(headers["authorization"],"Bearer fixture-only");
+        let body = payload(
+            "fixture-model",
+            "fixture only",
+            &CloudConversation::default(),
+            Personality::default(),
+        )
+        .unwrap();
+        let http = client().unwrap();
+        let req = text_request(&http, "fixture-only", &body).build().unwrap();
+        assert_eq!(req.method(), reqwest::Method::POST);
+        assert_eq!(req.url().as_str(), "https://api.openai.com/v1/responses");
+        let headers = req.headers();
+        assert_eq!(headers["accept"], "text/event-stream");
+        assert_eq!(headers["content-type"], "application/json");
+        assert_eq!(headers["authorization"], "Bearer fixture-only");
         assert!(!headers.contains_key("cookie"));
-        let encoded=req.body().unwrap().as_bytes().unwrap();
-        assert_eq!(serde_json::from_slice::<Value>(encoded).unwrap(),body);
-        assert!(!encoded.windows(b"fixture-only".len()).any(|x|x==b"fixture-only"));
+        let encoded = req.body().unwrap().as_bytes().unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(encoded).unwrap(), body);
+        assert!(!encoded
+            .windows(b"fixture-only".len())
+            .any(|x| x == b"fixture-only"));
     }
 
     #[test]
@@ -515,35 +528,54 @@ mod transport_tests {
 
     #[tokio::test]
     async fn unmarked_slow_body_stops_without_reading_to_eof_or_sending_twice() {
+        use std::time::Duration;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
-        use std::time::Duration;
         // A loopback-only fake HTTP server, with no credential or inference endpoint.
-        let listener=TcpListener::bind(("127.0.0.1",0)).await.unwrap();
-        let addr=listener.local_addr().unwrap();
-        let client=reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(10)).build().unwrap();
-        let send=client.get(format!("http://{addr}/fixture")).send();
-        let headers_only=async {
-            let (mut socket,_)=listener.accept().await.unwrap();
-            let mut request=Vec::new();
-            while !request.windows(4).any(|w|w==b"\r\n\r\n") {
-                let mut buf=[0u8;256];
-                let n=socket.read(&mut buf).await.unwrap();
-                assert!(n>0 && request.len()+n<=2048);
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap();
+        let send = client.get(format!("http://{addr}/fixture")).send();
+        let headers_only = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let mut buf = [0u8; 256];
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0 && request.len() + n <= 2048);
                 request.extend_from_slice(&buf[..n]);
             }
-            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n").await.unwrap();
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
+                .await
+                .unwrap();
             socket
         };
-        let (response,_held_open)=tokio::time::timeout(Duration::from_secs(5), async {
-            tokio::join!(send,headers_only)
-        }).await.unwrap();
-        let resp=response.unwrap();
-        let err=tokio::time::timeout(Duration::from_secs(3),consume_stream(resp, |_| -> std::future::Ready<bool> {
-            panic!("body probe called the model-answer callback")
-        })).await.unwrap().unwrap_err();
+        let (response, _held_open) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(send, headers_only)
+        })
+        .await
+        .unwrap();
+        let resp = response.unwrap();
+        let err = tokio::time::timeout(
+            Duration::from_secs(3),
+            consume_stream(resp, |_| -> std::future::Ready<bool> {
+                panic!("body probe called the model-answer callback")
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
         assert!(err.to_string().contains("первый байт не получен"));
-        assert!(tokio::time::timeout(Duration::from_millis(30),listener.accept()).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), listener.accept())
+                .await
+                .is_err()
+        );
     }
     #[tokio::test]
     async fn errors_include_only_allowlisted_shape_code_id_and_preserve_quota_policy() {
