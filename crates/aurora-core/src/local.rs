@@ -1,4 +1,5 @@
 pub mod actions;
+mod process_summary;
 mod memory;
 mod windows;
 use crate::{Result, Source};
@@ -336,6 +337,9 @@ async fn dispatch(db: &Connection, source: Source, tool: Tool<'_>) -> Result<Too
 }
 
 pub async fn handle(db: &Connection, source: Source, q: &str) -> Result<Option<String>> {
+    if process_summary::requested(q) {
+        return Ok(Some("Сводка не собрана. Для разовой проверки открой «Локальные действия…» или введи /actions preview сводка процессов.".into()));
+    }
     if let Some(plan) = q.strip_prefix("/plan ") {
         return Ok(Some(actions::legacy(db, source, plan).await?));
     }

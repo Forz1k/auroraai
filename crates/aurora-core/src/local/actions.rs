@@ -16,11 +16,13 @@ enum Step {
     Date(i32),
     System,
     Cpu,
+    ProcessSummary,
     Timer(i64),
 }
 
 impl Step {
     fn parse(input: &str) -> Result<Self> {
+        if super::process_summary::requested(input) { return Ok(Self::ProcessSummary); }
         match parse(input)? {
             Some(Tool::Clock) => Ok(Self::Clock),
             Some(Tool::Date(n)) => Ok(Self::Date(n)),
@@ -30,7 +32,7 @@ impl Step {
                 Ok(Self::Timer(s))
             }
             _ => Err(
-                "Шаг не разрешён. Выбери дату, систему, нагрузку или таймер на 5/25 минут.".into(),
+                "Шаг не разрешён. Выбери дату, систему, нагрузку, сводку процессов или таймер на 5/25 минут.".into(),
             ),
         }
     }
@@ -42,6 +44,7 @@ impl Step {
             Self::Date(_) => "Дата завтра",
             Self::System => "Загрузка памяти и доступные потоки CPU",
             Self::Cpu => "Текущая нагрузка CPU и память",
+            Self::ProcessSummary => "Системные счётчики процессов Windows и память только текущего процесса Aurora",
             Self::Timer(300) => "Создать таймер Aurora на 5 минут",
             Self::Timer(_) => "Создать таймер Aurora на 25 минут",
         }
@@ -52,6 +55,7 @@ impl Step {
             Self::Date(_) => "date",
             Self::System => "system",
             Self::Cpu => "cpu",
+            Self::ProcessSummary => "process_summary",
             Self::Timer(_) => "timer",
         }
     }
@@ -61,14 +65,14 @@ impl Step {
             Self::Date(n) => Tool::Date(n),
             Self::System => Tool::System,
             Self::Cpu => Tool::Load,
-            Self::Timer(_) => return None,
+            Self::Timer(_) | Self::ProcessSummary => return None,
         })
     }
 }
 
 /// All steps are validated before the first tool invocation. Both the legacy
 /// read-only shortcut and the reviewed path use this same closed vocabulary.
-fn steps(input: &str, with_timer: bool) -> Result<Vec<Step>> {
+fn steps(input: &str, reviewed: bool) -> Result<Vec<Step>> {
     if input.len() > MAX_INPUT || input.chars().any(|c| c.is_control()) {
         return Err("План превышает лимит или содержит управляющие символы".into());
     }
@@ -81,9 +85,9 @@ fn steps(input: &str, with_timer: bool) -> Result<Vec<Step>> {
             return Err("Таймер разрешён только последним шагом".into());
         }
         let step = Step::parse(part.trim())?;
-        if !with_timer && matches!(step, Step::Timer(_)) {
+        if !reviewed && matches!(step, Step::Timer(_) | Step::ProcessSummary) {
             return Err(
-                "Старый /plan только читает данные; для таймера нужен предпросмотр /actions".into(),
+                "Для этого шага нужен предпросмотр и подтверждение через /actions".into(),
             );
         }
         list.push(step);
@@ -310,7 +314,17 @@ async fn run<F: std::future::Future<Output = bool>>(
             let verified = match step {
                 Step::Timer(secs) => plan_timer(db, &mut guard, idx, secs, until),
                 _ => {
-                    let result = execute(db, step.read_tool().ok_or("Недопустимый шаг")?).await;
+                    let result = if step == Step::ProcessSummary {
+                        super::process_summary::snapshot()
+                    } else {
+                        execute(db, step.read_tool().ok_or("Недопустимый шаг")?).await
+                    };
+                    // A synchronous OS provider can return after the cooperative deadline.
+                    // Do not mark the late read observed or proceed to a following timer.
+                    if Instant::now() >= until {
+                        guard.finish("timeout")?;
+                        return Err("Истекло время чтения. Следующие шаги не выполнены.".into());
+                    }
                     match result {
                         Ok(data) => {
                             guard.record(idx, step.kind(), "observed")?;
@@ -473,6 +487,20 @@ CREATE TABLE reminders(id INTEGER PRIMARY KEY AUTOINCREMENT,due INTEGER NOT NULL
         }
     }
 
+    #[tokio::test]
+    async fn summary_has_no_arguments_and_no_read_before_confirmation() {
+        let c=db();let mut s=Session::default();let k=Source::Keyboard;
+        for q in ["сводка процессов 123", "process-summary --pid=123", "process-summary all", "сводка процессов; /open x CONFIRM"] {
+            assert!(call(&mut s,&c,k,&format!("preview {q}")).await.is_err());
+            assert!(s.preview().is_none());
+        }
+        let p=draft(&mut s,&c,"process-summary").await;
+        assert!(p.scope().contains("Windows") && p.scope().contains("только чтение"));
+        call(&mut s,&c,k,&format!("cancel {}",p.ticket)).await.unwrap();
+        assert!(call(&mut s,&c,k,&args(&p)).await.is_err());
+        let j=call(&mut s,&c,k,"journal").await.unwrap();
+        assert!(!j.contains("process_summary begin") && !j.contains("observed"));
+    }
     #[tokio::test]
     async fn bounded_preview_validates_every_step_then_expiry_revocation() {
         let db = db();

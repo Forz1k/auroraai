@@ -426,6 +426,34 @@ mod provider_entry_tests {
         assert!(replay.iter().any(|e| matches!(e, Event::Done(Err(_)))));
     }
     #[test]
+    #[cfg(windows)]
+    fn process_snapshot_runs_only_after_review_and_does_not_send_results_to_provider() {
+        let rt=Runtime::with(Ok(app()),Arc::new(||{}));
+        let mode=Mode::ChatGpt(crate::Choice{continue_cloud:false,registration:"invalid-fixture".into(),model:"fixture".into()});
+        let run=|source:Source,q:&str|offline_answer(&rt,source,q,mode.clone());
+        let make="/actions preview сводка процессов";
+        assert!(run(Source::Speech,make).iter().any(|e|matches!(e,Event::Done(Err(_)))));
+        assert!(run(Source::Keyboard,"/plan дата; сводка процессов").iter().any(|e|matches!(e,Event::Done(Err(_)))));
+        let hint=run(Source::Keyboard,"сводка процессов");
+        assert!(hint.iter().any(|e|matches!(e,Event::Part(v) if v.starts_with("Сводка не собрана"))));
+        let pending=run(Source::Keyboard,make);
+        let receipt=pending.iter().find_map(|e|if let Event::Actions(Some(p))=e { Some(p) } else {None}).unwrap();
+        assert!(receipt.scope().contains("только чтение"));
+        assert!(!pending.iter().any(|e|matches!(e,Event::Part(v) if v.contains("private commit"))));
+        let cmd=receipt.run_command();
+        assert!(run(Source::Speech,&cmd).iter().any(|e|matches!(e,Event::Done(Err(_)))));
+        let confirmed=run(Source::Keyboard,&cmd);
+        assert!(confirmed.iter().any(|e|matches!(e,Event::Done(Ok(())))));
+        let report=confirmed.iter().find_map(|e|if let Event::Part(v)=e {v.contains("private commit").then_some(v)} else {None}).unwrap();
+        assert!(report.contains("Снимок с ") && report.contains("Системный commit") && report.contains("Только текущий процесс Aurora"));
+        assert!(!confirmed.iter().any(|e|matches!(e,Event::PlanInfo(_)|Event::LocalModels(..))));
+        assert!(run(Source::Keyboard,&cmd).iter().any(|e|matches!(e,Event::Done(Err(_)))));
+        let journal=run(Source::Keyboard,"/actions journal");
+        let j=journal.iter().find_map(|e|if let Event::Part(v)=e {Some(v)} else {None}).unwrap();
+        assert_eq!(j.matches(".1.process_summary observed").count(),1);
+        assert!(!j.contains("МиБ") && !j.contains("private commit") && !j.contains(" UTC"));
+    }
+    #[test]
     fn unavailable_credential_store_does_not_break_local_core() {
         let mut a = app();
         a.plan = None;

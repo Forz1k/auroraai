@@ -101,6 +101,9 @@ class SqlContract(unittest.TestCase):
 class Wiring(unittest.TestCase):
     def test_entry_points_have_no_cloud_dispatch_or_direct_executor_in_ui(self):
         rq = LIB[LIB.index("async fn request"):LIB.index("fn ollama_payload")]
+        # Rustfmt may wrap the method chain onto several lines; check the same
+        # exact ordered tokens after stripping whitespace, not a string literal.
+        rq = re.sub(r"\s+", "", rq)
         self.assertLess(rq.index("self.actions.command"), rq.index("local::handle"))
         self.assertLess(rq.index("self.actions.command"), rq.index("aurora_intelligence::route"))
         ui = (ROOT / "apps/aurora/src/bin/desktop/action_editor.rs").read_text(encoding="utf-8")
@@ -110,8 +113,32 @@ class Wiring(unittest.TestCase):
             self.assertNotIn(forbidden, ACTIONS)
         self.assertIn("!io::stdin().is_terminal()", (ROOT / "apps/aurora/src/bin/aurora-cli.rs").read_text(encoding="utf-8"))
 
+    def test_process_summary_has_a_fixed_nonnominative_windows_api_surface(self):
+        src = (CORE / "local/process_summary.rs").read_text(encoding="utf-8").split("#[cfg(test)]")[0]
+        self.assertEqual(set(re.findall(r"\b(K32\w+|GetCurrentProcess)\s*\(", src)),
+                         {"K32GetPerformanceInfo", "K32GetProcessMemoryInfo", "GetCurrentProcess"})
+        for forbidden in ["OpenProcess(", "ReadProcessMemory", "NtQuery", "EnumProcesses",
+                          "Command::", "std::fs", "std::net", "reqwest", "pid:", "PathBuf", "loop {"]:
+            self.assertNotIn(forbidden, src)
+        self.assertIn("info.WorkingSetSize", src)
+        self.assertIn("info.PrivateUsage", src)
+        self.assertNotIn("info.PagefileUsage", src)
+        self.assertIn("checked_mul(", src)
+
+    def test_summary_is_opt_in_and_cannot_run_from_preview(self):
+        actions = re.sub(r"\s+", "", ACTIONS)
+        preview = actions[actions.index('"preview"=>'):actions.index('"cancel"=>')]
+        self.assertNotIn("process_summary::snapshot()", preview)
+        self.assertIn("steps(rest,true)?", preview)
+        self.assertIn("steps(input,false)?", actions)
+        self.assertIn("Step::Timer(_)|Step::ProcessSummary", actions)
+        exec_part = actions[actions.index("asyncfnrun<"):actions.index("fnplan_timer(")]
+        self.assertEqual(exec_part.count("process_summary::snapshot()"), 1)
+        self.assertIn('guard.record(idx,step.kind(),"observed")?', exec_part)
+        self.assertNotIn("record(idx,step.kind(),&", exec_part)
+
     def test_packaged_candidate_and_archive_identity(self):
-        name = "Aurora-portable-V6.0-actions.zip"
+        name = "Aurora-portable-V6.1-process-summary.zip"
         for path in ["README.md", ".github/workflows/windows.yml", "scripts/package.ps1", "scripts/qa-ocr-hosted.ps1"]:
             self.assertIn(name, (ROOT / path).read_text(encoding="utf-8"))
         self.assertIn("docs/ACTIONS_V6.md", (ROOT / "scripts/package.ps1").read_text(encoding="utf-8"))
