@@ -8,4 +8,6 @@ aurora-core={path="../../crates/aurora-core"}
 aurora-voice={path="../../crates/aurora-voice"}
 eframe={version="0.31",default-features=false,features=["default_fonts","glow"]}
 serde_json="1"
-windows-sys={version="0.61",features=["Win32_System_JobObjects","Win32_System_Threading","Win32_Security","Win32_Foundation"]}
+windows-sys={version="0.61",features=["Win32_UI_Controls_Dialogs","Win32_System_JobObjects","Win32_System_Threading","Win32_Security","Win32_Foundation"]}
+
+aurora-vision={path="../../crates/aurora-vision"}

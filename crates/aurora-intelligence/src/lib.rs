@@ -46,7 +46,7 @@ pub fn route(
         Mode::Hybrid(s) | Mode::ChatGpt(s) => s,
     };
     if !keyboard {
-        return Err("Облачная отправка разрешена только с клавиатуры");
+        return Err("Голосовой запрос не отправлен в ChatGPT. Введи вопрос вручную с клавиатуры.");
     }
     if !valid_model(&selected.model) {
         return Err("Выберите доступную модель плана");
@@ -120,6 +120,7 @@ pub(crate) fn client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .no_proxy()
         .https_only(true)
+        .retry(reqwest::retry::never())
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(8))
         .timeout(std::time::Duration::from_secs(90))
@@ -154,6 +155,10 @@ mod tests {
             Ok(Route::Ollama)
         );
         assert!(route(&Mode::Local, false, true, true).is_err());
+        for mode in [Mode::ChatGpt(choice()), Mode::Hybrid(choice())] {
+            let error = route(&mode, false, false, true).unwrap_err();
+            assert!(error.contains("Голосовой запрос не отправлен") && error.contains("вручную"));
+        }
         assert!(route(&Mode::ChatGpt(choice()), false, false, false).is_err());
         assert_eq!(
             route(&Mode::ChatGpt(choice()), true, true, false),

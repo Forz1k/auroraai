@@ -1,4 +1,9 @@
 #![windows_subsystem = "windows"]
+#[path = "desktop/dialogue.rs"]
+mod dialogue;
+use dialogue::{extra_settings, Routing, Turn};
+#[path = "desktop/vision.rs"]
+mod vision;
 #[path = "desktop/worker.rs"]
 mod worker;
 use aurora_core::{
@@ -19,11 +24,15 @@ const CARD: C = C::from_rgb(22, 32, 49);
 const BLUE: C = C::from_rgb(143, 171, 255);
 struct Desktop {
     rt: Runtime,
+    vision: vision::Vision,
     active: Option<Task>,
     plan: Info,
     settings_job: bool,
+    work_job: bool,
+    work_result: String,
+    work_command: String,
     settings_result: String,
-    plan_mode: u8,
+    plan_mode: Routing,
     plan_model: String,
     cloud_context: bool,
     local_models: Vec<String>,
@@ -36,7 +45,7 @@ struct Desktop {
     partial: String,
     level: f32,
     text: String,
-    log: Vec<(String, String)>,
+    log: Vec<Turn>,
     error: String,
     profile: Profile,
     model: String,
@@ -51,12 +60,16 @@ struct Desktop {
 impl Desktop {
     fn new(ctx: egui::Context) -> Self {
         Self {
+            vision: Default::default(),
             rt: Runtime::start(move || ctx.request_repaint()),
             active: None,
             plan: Info::default(),
             settings_job: false,
+            work_job: false,
+            work_result: String::new(),
+            work_command: String::new(),
             settings_result: String::new(),
-            plan_mode: 0,
+            plan_mode: Routing::Local,
             plan_model: String::new(),
             cloud_context: false,
             local_models: vec![],
@@ -81,6 +94,14 @@ impl Desktop {
             last_poll: Instant::now(),
             alarm: String::new(),
         }
+    }
+    fn cloud_model_label(&self) -> &str {
+        self.plan
+            .models
+            .iter()
+            .find(|m| m.slug == self.plan_model)
+            .map(|m| m.display_name.as_str())
+            .unwrap_or("Не выбрана")
     }
     fn busy(&self) -> bool {
         self.active.is_some() || self.playing != 0 || !self.queue.is_empty()
@@ -126,6 +147,11 @@ impl Desktop {
         self.paused = false
     }
     fn stop(&mut self) {
+        if self.active.is_some() && !self.settings_job {
+            if let Some(turn) = self.log.last_mut() {
+                turn.stop();
+            }
+        }
         self.active = None;
         self.speaker = None;
         self.queue.clear();
@@ -147,29 +173,38 @@ impl Desktop {
             model: self.plan_model.clone(),
         };
         let mode = match self.plan_mode {
-            1 => Mode::Hybrid(choice),
-            2 => Mode::ChatGpt(choice),
-            _ => Mode::Local,
+            Routing::Hybrid => Mode::Hybrid(choice),
+            Routing::ChatGpt => Mode::ChatGpt(choice),
+            Routing::Local => Mode::Local,
         };
-        match self
-            .rt
-            .submit_routed(src, q.clone(), self.profile, mode, false)
-        {
-            Ok(task) => {
-                self.active = Some(task);
-                self.settings_job = q.split_whitespace().next().is_some_and(|x| {
-                    x.eq_ignore_ascii_case("/chatgpt") || x.eq_ignore_ascii_case("/ollama")
-                });
-                if self.settings_job {
-                    self.settings_result.clear();
-                    return;
-                }
-                if self.log.len() >= 60 {
-                    self.log.remove(0);
-                }
-                self.log.push((q, String::new()));
+        let first = q.split_whitespace().next().unwrap_or("");
+        self.work_job = first.eq_ignore_ascii_case("/work");
+        self.settings_job = self.work_job
+            || first.eq_ignore_ascii_case("/chatgpt")
+            || first.eq_ignore_ascii_case("/ollama");
+        if self.work_job {
+            self.work_result.clear();
+        } else if self.settings_job {
+            self.settings_result.clear();
+        } else {
+            if self.log.len() >= 60 {
+                self.log.remove(0);
             }
-            Err(e) => self.error = e.into(),
+            self.log.push(Turn::new(q.clone(), self.plan_mode));
+        }
+        match self.rt.submit_routed(src, q, self.profile, mode, false) {
+            Ok(task) => self.active = Some(task),
+            Err(e) => self.task_failed(e.into()),
+        }
+    }
+    fn task_failed(&mut self, e: String) {
+        if self.work_job {
+            self.work_result = e;
+        } else if self.settings_job {
+            self.settings_result = e;
+            self.error = "Ошибка настройки. Подробности в разделе «Интеллект».".into();
+        } else if let Some(turn) = self.log.last_mut() {
+            turn.finish(Err(e));
         }
     }
     fn poll(&mut self, ctx: &egui::Context) {
@@ -248,22 +283,25 @@ impl Desktop {
                     if self.plan.registration != info.registration
                         || !info.models.iter().any(|m| m.slug == self.plan_model)
                     {
-                        self.plan_mode = 0;
+                        self.plan_mode = Routing::Local;
                         self.plan_model.clear();
                         self.cloud_context = false;
                     }
                     self.plan = info;
                 }
+                Event::Part(s) if self.work_job => {
+                    self.work_result.push_str(&s);
+                }
                 Event::Part(s) if self.settings_job => {
                     self.settings_result.push_str(&s);
                 }
                 Event::Part(s) => {
-                    self.log.last_mut().unwrap().1.push_str(&s);
+                    self.log.last_mut().unwrap().text.push_str(&s);
                     if self.voice
                         && !self
                             .log
                             .last()
-                            .is_some_and(|(q, _)| q.trim_start().starts_with("/export"))
+                            .is_some_and(|t| t.question.trim_start().starts_with("/export"))
                     {
                         self.queue.extend(self.split.push(&s, false))
                     }
@@ -271,16 +309,23 @@ impl Desktop {
                 Event::Done(r) => {
                     self.active = None;
                     if let Err(e) = r {
-                        self.error = e;
+                        self.task_failed(e);
                         self.stop()
-                    } else if self.voice
-                        && !self.settings_job
-                        && !self
-                            .log
-                            .last()
-                            .is_some_and(|(q, _)| q.trim_start().starts_with("/export"))
-                    {
-                        self.queue.extend(self.split.push("", true))
+                    } else {
+                        if !self.settings_job {
+                            if let Some(turn) = self.log.last_mut() {
+                                turn.finish(Ok(()));
+                            }
+                        }
+                        if self.voice
+                            && !self.settings_job
+                            && !self
+                                .log
+                                .last()
+                                .is_some_and(|t| t.question.trim_start().starts_with("/export"))
+                        {
+                            self.queue.extend(self.split.push("", true))
+                        }
                     }
                 }
             }
@@ -405,8 +450,36 @@ impl eframe::App for Desktop {
                         );
                     });
                 });
+                ui.collapsing("Распознать текст с изображения · локально",|ui|self.vision.ui(ui));
+                ui.collapsing("Память проектов · только на этом устройстве", |ui| {
+                    ui.label("Команды действуют только на указанный проект. Не отправляются моделям и не озвучиваются.");
+                    ui.horizontal_wrapped(|ui|{
+                        for (label,example) in [("Список","list пример"),("Добавить","set пример этап=черновик"),("Прочитать","get пример этап"),("Изменить","update пример #1 этап=готово"),("Срок","ttl пример #1 этап 30"),("Другие команды","help")]{
+                            if ui.button(label).clicked(){self.work_command=example.into()}
+                        }
+                    });
+                    ui.horizontal(|ui|{
+                        ui.label("/work");
+                        ui.text_edit_singleline(&mut self.work_command);
+                        if ui.add_enabled(!self.busy(),egui::Button::new("Выполнить")).clicked(){
+                            self.submit(Source::Keyboard,format!("/work {}",self.work_command.trim()));
+                        }
+                    });
+                    if !self.work_result.is_empty(){
+                        ui.horizontal(|ui|{
+                            if ui.button("Скопировать результат").clicked(){ui.ctx().copy_text(self.work_result.clone());}
+                            if ui.button("Скрыть").clicked(){self.work_result.clear();self.work_command.clear();}
+                        });
+                        egui::ScrollArea::vertical().id_salt("private-project-result").max_height(90.0).show(ui,|ui|{
+                            // UI stays bounded even for the full single-project JSON export; Copy is explicit and complete.
+                            let sample=self.work_result.chars().take(4000).collect::<String>();
+                            if sample.len()<self.work_result.len(){ui.label("Показано начало. Кнопка копирует полный результат.");}
+                            ui.label(sample);
+                        });
+                    }
+                });
                 ui.collapsing("Интеллект · локально / ChatGPT",|ui|{
-                    if !self.settings_result.is_empty(){ui.label(&self.settings_result);}
+                    if let Some(extra)=extra_settings(&self.settings_result,&self.plan.label){ui.label(extra);}
                     ui.label(if self.plan.label.is_empty(){"Нажмите «Статус», чтобы проверить сохранённый вход."}else{&self.plan.label});
                     ui.label("Только введённый текст. Заметки, история и микрофон не отправляются. Платного резервного API нет.");
                     ui.horizontal_wrapped(|ui|{
@@ -426,19 +499,21 @@ impl eframe::App for Desktop {
                     ui.horizontal_wrapped(|ui|{
                       if ui.add_enabled(!self.busy(),egui::Button::new("Модели локальной Ollama")).clicked(){self.submit(Source::Keyboard,"/ollama models".into());}
                       let mut choice=None;
+                      ui.label("Ollama:");
                       egui::ComboBox::from_id_salt("local_picker").selected_text(&self.model).show_ui(ui,|ui|{
                          for name in &self.local_models{if ui.selectable_label(name==&self.model,name).clicked(){choice=Some(name.clone());}}
                       });
                       if let Some(name)=choice{self.submit(Source::Keyboard,format!("/ollama {name}"))}
                     });
-                    egui::ComboBox::from_id_salt("plan_model").selected_text(if self.plan_model.is_empty(){"Выберите модель"}else{&self.plan_model}).show_ui(ui,|ui|{
+                    ui.label("Модель ChatGPT:");
+                    egui::ComboBox::from_id_salt("plan_model").selected_text(self.cloud_model_label()).show_ui(ui,|ui|{
                       for model in &self.plan.models{ui.selectable_value(&mut self.plan_model,model.slug.clone(),&model.display_name);}
                     });
                     ui.horizontal_wrapped(|ui|{
-                      ui.selectable_value(&mut self.plan_mode,0,"Только локально");
+                      ui.selectable_value(&mut self.plan_mode,Routing::Local,"Только Ollama");
                       ui.add_enabled_ui(!self.plan_model.is_empty()&&!self.plan.limited,|ui|{
-                        ui.selectable_value(&mut self.plan_mode,1,"Гибрид: только /cloud");
-                        ui.selectable_value(&mut self.plan_mode,2,"Отправлять текст в ChatGPT");
+                        ui.selectable_value(&mut self.plan_mode,Routing::Hybrid,"Гибрид: Ollama + /cloud");
+                        ui.selectable_value(&mut self.plan_mode,Routing::ChatGpt,"Введённый текст в ChatGPT");
                       });
                     });
                 });
@@ -457,6 +532,7 @@ impl eframe::App for Desktop {
                 if !self.error.is_empty() {
                     ui.colored_label(C::LIGHT_RED, &self.error);
                 }
+                ui.weak(self.plan_mode.explanation(self.profile.limits().llm));
                 if !self.partial.is_empty() {
                     ui.colored_label(MINT, &self.partial);
                 }
@@ -464,7 +540,7 @@ impl eframe::App for Desktop {
                     let field = ui.add_sized(
                         [ui.available_width() - 132., 38.],
                         egui::TextEdit::singleline(&mut self.text)
-                            .hint_text("Сообщение или команда…")
+                            .hint_text(self.plan_mode.hint(self.profile.limits().llm))
                             .margin(10.),
                     );
                     if self.busy() {
@@ -522,12 +598,10 @@ impl eframe::App for Desktop {
                 .frame(egui::Frame::new().fill(CARD).inner_margin(17))
                 .show(ctx, |ui| {
                     ui.style_mut().spacing.item_spacing.y = 10.;
-                    ui.label(T::new("ЛОКАЛЬНАЯ МОДЕЛЬ").small().color(MINT));
-                    ui.label(if self.plan_mode == 0 {
-                        &self.model
-                    } else {
-                        &self.plan_model
-                    });
+                    ui.label(T::new("ЛОКАЛЬНАЯ МОДЕЛЬ · OLLAMA").small().color(MINT));
+                    ui.label(&self.model);
+                    ui.label(T::new("ОБЛАЧНАЯ МОДЕЛЬ · CHATGPT").small().color(MINT));
+                    ui.label(self.cloud_model_label());
                     egui::ComboBox::from_id_salt("mode")
                         .selected_text(format!("{:?}", self.profile))
                         .show_ui(ui, |ui| {
@@ -594,8 +668,8 @@ impl eframe::App for Desktop {
                     egui::ScrollArea::vertical()
                         .stick_to_bottom(true)
                         .show(ui, |ui| {
-                            for (q, a) in &self.log {
-                                ui.label(T::new(q).size(17.).strong());
+                            for turn in &self.log {
+                                ui.label(T::new(&turn.question).size(17.).strong());
                                 ui.add_space(9.);
                                 egui::Frame::new()
                                     .fill(CARD)
@@ -604,7 +678,15 @@ impl eframe::App for Desktop {
                                     .show(ui, |ui| {
                                         ui.set_min_width((ui.available_width() - 4.).max(0.));
                                         ui.colored_label(MINT, "Аврора");
-                                        ui.label(T::new(a).size(16.));
+                                        if !turn.text.is_empty() {
+                                            ui.label(T::new(&turn.text).size(16.));
+                                        }
+                                        if let Some((note, failed)) = turn.feedback() {
+                                            ui.colored_label(
+                                                if failed { C::LIGHT_RED } else { C::LIGHT_GRAY },
+                                                note,
+                                            );
+                                        }
                                     });
                                 ui.add_space(22.);
                             }
@@ -614,6 +696,9 @@ impl eframe::App for Desktop {
     }
 }
 fn main() -> eframe::Result {
+    if let Some(code) = aurora_vision::dispatch_worker() {
+        std::process::exit(code)
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([960., 690.])

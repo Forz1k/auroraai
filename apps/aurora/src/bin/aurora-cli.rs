@@ -1,6 +1,34 @@
 use aurora_core::{Assistant, Result, Source, HELP};
 use std::io::{self, BufRead, Read, Write};
 fn main() -> Result<()> {
+    if let Some(code) = aurora_vision::dispatch_worker() {
+        std::process::exit(code)
+    }
+    let supplied = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if supplied.first().is_some_and(|s| s == "--ocr-file") {
+        if supplied.len() != 3 {
+            return Err("Использование: aurora-cli --ocr-file rus|eng ПОЛНЫЙ_ПУТЬ.png".into());
+        }
+        let lang =
+            aurora_vision::Lang::parse(supplied[1].to_str().unwrap_or("")).unwrap_or_else(|e| {
+                eprintln!("{}", e.message());
+                std::process::exit(e as i32)
+            });
+        match aurora_vision::file(
+            std::path::Path::new(&supplied[2]),
+            lang,
+            &std::sync::atomic::AtomicBool::new(false),
+        ) {
+            Ok(s) => {
+                println!("{}", if s.is_empty() { "NO_TEXT" } else { &s });
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("{}", e.message());
+                std::process::exit(e as i32)
+            }
+        }
+    }
     let arg = std::env::args().nth(1);
     if arg.as_deref() == Some("--speak") {
         let mut s = String::new();

@@ -128,6 +128,7 @@ name = "aurora"
 version = "0.1.0"
 dependencies = [
  "aurora-core",
+ "aurora-vision",
  "aurora-voice",
  "eframe",
  "serde_json",
@@ -150,6 +151,7 @@ name = "aurora-core"
 version = "0.1.0"
 dependencies = [
  "aurora-intelligence",
+ "aurora-project-memory",
  "reqwest",
  "rusqlite",
  "serde_json",
@@ -164,6 +166,7 @@ name = "aurora-intelligence"
 version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
+ "http",
  "jsonwebtoken",
  "reqwest",
  "ring",
@@ -174,6 +177,23 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "aurora-project-memory"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde_json",
+]
+
+[[package]]
+name = "aurora-vision"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "sha2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

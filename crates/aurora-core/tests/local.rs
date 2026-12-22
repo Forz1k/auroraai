@@ -39,3 +39,34 @@ fn permissions_and_persistence() {
     drop(a);
     std::fs::remove_file(path).unwrap()
 }
+
+#[test]
+fn project_memory_stays_out_of_legacy_recall_chat_context_and_voice() {
+    let mut a = Assistant::new(Connection::open_in_memory().unwrap(), "test".into()).unwrap();
+    ask(&mut a, "/project номер=наследие");
+    ask(&mut a, "/work set проект номер=закрытаямаракуйя");
+    assert!(ask(&mut a, "/work get проект номер").contains("закрытаямаракуйя"));
+    assert_eq!(ask(&mut a, "/recall закрытаямаракуйя"), "Нет совпадений");
+    assert!(!ask(&mut a, "/export CONFIRM").contains("закрытаямаракуйя"));
+    assert!(!ask(&mut a, "журнал").contains("закрытаямаракуйя"));
+    assert!(ask(&mut a, "/recall наследие").contains("наследие"));
+    ask(&mut a, "/voice both CONFIRM");
+    for q in [
+        "/work get проект номер",
+        "/work set проект другой=запись",
+        "/work export проект CONFIRM",
+    ] {
+        assert!(a.ask(Source::Speech, q, |_| true).is_err());
+    }
+    assert!(a
+        .ask(
+            Source::Keyboard,
+            "/work set проект password=sensitive",
+            |_| true
+        )
+        .is_err());
+    assert!(a
+        .ask(Source::Keyboard, "/plan дата; /work list проект", |_| true)
+        .is_err());
+    assert!(ask(&mut a, "/work list проект").contains("#1 номер"));
+}

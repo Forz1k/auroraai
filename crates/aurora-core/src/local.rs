@@ -31,6 +31,7 @@ enum Tool<'a> {
     Note(&'a str),
     Notes(&'a str),
     Memory(&'a str, &'a str),
+    ProjectFacts(&'a str),
 }
 #[derive(Debug, PartialEq)]
 enum Grant {
@@ -57,6 +58,7 @@ impl Tool<'_> {
             Self::Cancel(_) => ("cancel", Keyboard),
             Self::Note(_) => ("save", Write),
             Self::Notes(_) => ("notes", Read),
+            Self::ProjectFacts(_) => ("project-facts", Keyboard),
             Self::Memory("/recall", _) => ("recall", Read),
             Self::Memory(name, _) => (
                 match *name {
@@ -119,7 +121,7 @@ fn parse(q: &str) -> Result<Option<Tool<'_>>> {
     let arg = arg.trim();
     if matches!(
         cmd.as_str(),
-        "запомни" | "/profile" | "/project" | "/edit" | "напомни"
+        "запомни" | "/profile" | "/project" | "/edit" | "напомни" | "/work"
     ) && sensitive(arg)
     {
         return Err("Не сохраняйте секреты в памяти".into());
@@ -139,6 +141,7 @@ fn parse(q: &str) -> Result<Option<Tool<'_>>> {
         _ => match cmd.as_str() {
             "запомни" if !arg.is_empty() && arg.len() <= 2048 => Note(arg),
             "найди" => Notes(arg),
+            "/work" => ProjectFacts(arg),
             "/history" | "/profile" | "/project" | "/recall" | "/semantic" | "/voice"
             | "/context" | "/edit" | "/delete" | "/export" => Memory(key, arg),
             "таймер" => {
@@ -245,6 +248,10 @@ _=>("SELECT id || ' · ' || (due-unixepoch()) || ' с · ' || body FROM reminder
                 |r| r.get::<_, i64>(0),
             )?;
             Ok(format!("Сохранена заметка №{id}."))
+        }
+        ProjectFacts(arg) => {
+            aurora_project_memory::init(db)?;
+            aurora_project_memory::command(db, arg)
         }
         Memory(cmd, arg) => memory::run(db, cmd, arg).await,
     }

@@ -18,3 +18,7 @@ zeroize = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = {version="0.61",features=["Win32_Foundation","Win32_Security_Cryptography","Win32_UI_Shell","Win32_UI_WindowsAndMessaging"]}
+
+# Construct in-memory HTTP responses for protocol tests. Already used by reqwest.
+[dev-dependencies]
+http = "1"

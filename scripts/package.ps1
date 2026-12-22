@@ -17,7 +17,7 @@ try {
     foreach ($bin in 'aurora-cli','aurora-desktop','aurora-listen','aurora-voice-studio') {
         Copy-Item -LiteralPath "$ReleaseDir/$bin.exe" -Destination $stage.FullName
     }
-    foreach ($path in 'scripts/install-speech.ps1','models/manifests/vosk-model-small-ru-0.22.json','docs/VOICE_A_V3.md','docs/INTELLIGENCE_V3.md','docs/ROADMAP_V3_V9.md') {
+    foreach ($path in 'scripts/install-speech.ps1','models/manifests/vosk-model-small-ru-0.22.json','docs/VOICE_A_V3.md','docs/INTELLIGENCE_V3.md','docs/ROADMAP_V3_V9.md','docs/VISION_V4.md') {
         $dest = Join-Path $stage.FullName $path
         New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
         Copy-Item -LiteralPath "$root/$path" -Destination $dest
@@ -36,6 +36,28 @@ start "" "%~dp0aurora-desktop.exe"
         $manifest.size_bytes -le 0 -or !$manifest.version -or !$manifest.license -or !$manifest.hardware) {
         throw 'Invalid speech manifest'
     }
+    # Include the dependency attribution inventory and available upstream license/notice files.
+    $depMetadata = (cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | Out-String) | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or !$depMetadata.packages) { throw 'Dependency attribution inventory failed' }
+    $notices = New-Item -ItemType Directory -Path "$($stage.FullName)/notices"
+    $depMetadata.packages | Select-Object name,version,license,source | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$($notices.FullName)/CARGO_LICENSE_INVENTORY.json" -Encoding utf8
+    foreach ($dep in $depMetadata.packages) {
+        if (!$dep.source) { continue }
+        if ($dep.name -notmatch '^[A-Za-z0-9_-]+$' -or $dep.version -notmatch '^[A-Za-z0-9.+-]+$') { throw 'Invalid dependency attribution path' }
+        $depDir = Split-Path $dep.manifest_path -Parent
+        $depNotices = @(Get-ChildItem -LiteralPath $depDir -File | Where-Object { !$_.LinkType -and $_.Name -match '^(LICENSE|LICENCE|COPYING|NOTICE|COPYRIGHT)([._-].*)?$' })
+        if ($depNotices.Count) {
+            $dst = New-Item -ItemType Directory -Path "$($notices.FullName)/$($dep.name)-$($dep.version)"
+            foreach ($notice in $depNotices) { Copy-Item -LiteralPath $notice.FullName -Destination $dst.FullName }
+        }
+    }
+    $commit = (git -C $root rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source commit' }
+    $tree = (git -C $root rev-parse 'HEAD^{tree}').Trim()
+    if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source tree' }
+    [ordered]@{candidate='V4-local-preview'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
+    $leaves = @(Get-ChildItem -LiteralPath $stage.FullName -Recurse -File | Sort-Object FullName)
+    $leaves | ForEach-Object { $rel=$_.FullName.Substring($stage.FullName.Length + 1).Replace('\','/'); "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel" } | Set-Content -LiteralPath "$($stage.FullName)/SHA256SUMS.txt" -Encoding ascii
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($stage.FullName, "$temp/archive.zip")
     [IO.Compression.ZipFile]::ExtractToDirectory("$temp/archive.zip", "$temp/check")
@@ -65,7 +87,19 @@ start "" "%~dp0aurora-desktop.exe"
     $deniedCloud = '/cloud qa-no-send' | & $cli 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0 -or $deniedCloud -notmatch 'Выбран локальный режим') { throw 'Default Local did not block explicit cloud command' }
     Write-Output 'Extracted CLI: providers, disconnected account, legacy local plan, speech permission and no-cloud default verified.'
-    $zip = Join-Path $dist.FullName 'Aurora-portable-V3.zip'
+    # Use a synthetic, scope-qualified project; no signed-in service or personal records.
+    $added = & $cli '/work set qa color=burgundy'
+    if ($LASTEXITCODE -ne 0 -or $added -notmatch '#1') { throw 'Packaged project memory create failed' }
+    $updated = & $cli '/work update qa #1 color=blue'
+    if ($LASTEXITCODE -ne 0 -or $updated -notmatch '#2') { throw 'Packaged project memory CAS failed' }
+    $project = (& $cli '/work export qa CONFIRM') | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $project.facts.Count -ne 1 -or $project.facts[0].value -ne 'blue') { throw 'Scoped packaged export inconsistent' }
+    $other = (& $cli '/work export other CONFIRM') | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $other.facts.Count -ne 0) { throw 'Project data crossed scope' }
+    $deleted = & $cli '/work delete qa #2 color CONFIRM'
+    if ($LASTEXITCODE -ne 0 -or $deleted -notmatch 'Удалено') { throw 'Packaged project memory delete failed' }
+    Write-Output 'Extracted CLI: project create, guarded update, scoped export and confirmed delete verified.'
+    $zip = Join-Path $dist.FullName 'Aurora-portable-V4-local-preview.zip'
     Copy-Item -LiteralPath "$temp/archive.zip" -Destination $zip -Force
     Get-FileHash -LiteralPath $zip -Algorithm SHA256
 } finally {

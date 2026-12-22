@@ -5,7 +5,7 @@ use windows_sys::Win32::System::SystemInformation::*;
 pub mod intelligence;
 pub use aurora_intelligence::{Choice, Mode};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub const HELP:&str="Время • Система • Запомни <текст> • Память • Найди <слово> • /forget <номер> CONFIRM • Журнал • Модель • 12 + 5. По умолчанию остальные вопросы получает локальная Ollama. Настройки ChatGPT: /chatgpt status, /chatgpt login, /chatgpt models. Облако принимает только явно введённый текст, не заметки. История по умолчанию выключена. Команды /history 30, /profile ключ=значение, /recall слово, /voice safe. Справка по командам — в README.";
+pub const HELP:&str="Время • Система • Запомни <текст> • Память • Найди <слово> • /forget <номер> CONFIRM • Журнал • Модель • 12 + 5. По умолчанию остальные вопросы получает локальная Ollama. Настройки ChatGPT: /chatgpt status, /chatgpt login, /chatgpt models. Облако принимает только явно введённый текст, не заметки. История по умолчанию выключена. Команды /history 30, /profile ключ=значение, /recall слово, /voice safe. Проектная память: /work help. Справка по командам — в README.";
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Source {
     Keyboard,

@@ -1,7 +1,9 @@
+mod wire;
 use crate::{bounded, client, valid_model, Result, Session};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::future::Future;
+pub use wire::StreamError;
 pub const LIMIT: &str =
     "Лимит плана исчерпан. Автоматических повторов и перехода на платный API нет.";
 pub const RATE:&str="Сервер ограничил частоту запросов (429); причина и время сброса не подтверждены. Автоповторов нет.";
@@ -208,8 +210,8 @@ pub async fn stream<F: Future<Output = bool>>(
     model: &str,
     q: &str,
     history: &CloudConversation,
-    mut emit: impl FnMut(String) -> F,
-) -> Result<()> {
+    emit: impl FnMut(String) -> F,
+) -> std::result::Result<(), StreamError> {
     authorized(s)?;
     let r = client()?
         .post("https://api.openai.com/v1/responses")
@@ -219,28 +221,55 @@ pub async fn stream<F: Future<Output = bool>>(
         .send()
         .await
         .map_err(|_| "Не удалось подключиться к Responses API")?;
-    let mut r = accepted(r).await?;
-    if r.headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(';').next())
-        .map(str::trim)
-        != Some("text/event-stream")
-    {
-        return Err("Сервер не предоставил SSE-поток");
+    consume_stream(r, emit).await
+}
+async fn consume_stream<F: Future<Output = bool>>(
+    mut r: reqwest::Response,
+    mut emit: impl FnMut(String) -> F,
+) -> std::result::Result<(), StreamError> {
+    let code = r.status().as_u16();
+    let mut meta = wire::Meta::new(code, r.headers());
+    if code != 200 || !meta.is_sse() {
+        // Never display raw bodies. Bound error inspection separately, and do
+        // not wait for an unmarked 200 streaming/HTML body to finish.
+        let body = if code != 200 || meta.is_json() {
+            tokio::time::timeout(std::time::Duration::from_secs(2), bounded(r, 32_768))
+                .await
+                .ok()
+                .and_then(|v| v.ok())
+        } else {
+            None
+        };
+        meta.classify(body.as_deref());
+        let reason = if code != 200 {
+            http_error(code, body.as_deref().unwrap_or_default())
+        } else {
+            "Сервер не предоставил SSE-поток. Ответ не засчитан; повторной отправки не было."
+        };
+        return Err(StreamError::http(reason, &meta));
     }
     let mut decoder = Sse::default();
-    while let Some(chunk) = r.chunk().await.map_err(|_| "Поток прерван")? {
-        for part in decoder.push(&chunk)? {
+    while let Some(chunk) = r
+        .chunk()
+        .await
+        .map_err(|_| StreamError::http("Поток прерван", &meta))?
+    {
+        for part in decoder
+            .push(&chunk)
+            .map_err(|why| StreamError::http(why, &meta))?
+        {
             if !emit(part).await {
-                return Err("Отменено");
+                return Err("Отменено".into());
             }
         }
         if decoder.complete {
             return Ok(());
         }
     }
-    Err("Поток прерван до response.completed")
+    Err(StreamError::http(
+        "Поток прерван до response.completed",
+        &meta,
+    ))
 }
 #[cfg(test)]
 mod tests {
@@ -329,5 +358,137 @@ mod tests {
         assert_eq!(p["store"], false);
         assert_eq!(p["stream"], true);
         assert!(p.get("tools").is_none());
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    const RAW: &str = concat!(
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Добрый день\"}\r\n\r\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\r\n\r\n"
+    );
+    async fn run(
+        status: u16,
+        mimes: &[&str],
+        id: &str,
+        body: &'static str,
+    ) -> (std::result::Result<(), StreamError>, String) {
+        let mut builder = http::Response::builder()
+            .status(status)
+            .header("x-request-id", id);
+        for &mime in mimes {
+            builder = builder.header("content-type", mime);
+        }
+        let response = builder.body(reqwest::Body::from(body)).unwrap().into();
+        let mut parts = String::new();
+        let result = consume_stream(response, |s| {
+            parts.push_str(&s);
+            std::future::ready(true)
+        })
+        .await;
+        (result, parts)
+    }
+    #[tokio::test]
+    async fn canonical_and_mixed_case_mime_with_charset_complete() {
+        for mime in [
+            "text/event-stream",
+            "text/event-stream; charset=utf-8",
+            "Text/Event-Stream; Charset=UTF-8",
+        ] {
+            let (r, text) = run(200, &[mime], "", RAW).await;
+            r.unwrap();
+            assert_eq!(text, "Добрый день");
+        }
+    }
+    #[tokio::test]
+    async fn non_sse_or_missing_mime_never_executes_response_text() {
+        for (mimes, expect) in [
+            (vec![], "отсутствует"),
+            (vec!["application/custom-sensitive"], "неизвестный"),
+            (vec!["text/html"], "text/html"),
+            (vec!["application/json"], "application/json"),
+            (
+                vec!["text/event-stream", "application/json"],
+                "неоднозначный",
+            ),
+        ] {
+            let (r, text) = run(
+                200,
+                &mimes,
+                "Bearer model-secret",
+                r#"{"response":{"status":"completed"},"sensitive":"private-content"}"#,
+            )
+            .await;
+            assert!(text.is_empty());
+            let e = r.unwrap_err().to_string();
+            assert!(e.contains("HTTP 200") && e.contains(expect));
+            for secret in ["model-secret", "private-content", "custom-sensitive"] {
+                assert!(!e.contains(secret));
+            }
+        }
+        let (r, text) = run(200, &[], "", RAW).await;
+        assert!(r.is_err() && text.is_empty());
+    }
+    #[tokio::test]
+    async fn errors_include_only_allowlisted_shape_code_id_and_preserve_quota_policy() {
+        let id = "req_1234567890abcdef1234567890abcdef";
+        let (r,text)=run(429,&["Application/JSON; charset=UTF-8"],id,r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"secret-body"}}"#).await;
+        let err = r.unwrap_err();
+        assert!(text.is_empty() && err.pauses_plan());
+        let shown = err.to_string();
+        for ok in [
+            "HTTP 429",
+            "application/json",
+            "JSON error",
+            "subscription_sharing_usage_limit_exceeded",
+            id,
+        ] {
+            assert!(shown.contains(ok));
+        }
+        assert!(!shown.contains("secret-body"));
+        let (r, _) = run(
+            403,
+            &["application/problem+json"],
+            "not-a-request-ID",
+            r#"{"detail":"sensitive-email"}"#,
+        )
+        .await;
+        let err = r.unwrap_err();
+        assert!(!err.pauses_plan());
+        let shown = err.to_string();
+        assert!(
+            shown.contains("JSON detail")
+                && !shown.contains("not-a-request-ID")
+                && !shown.contains("sensitive-email")
+        );
+        let (r, _) = run(
+            400,
+            &["application/json"],
+            "",
+            r#"{"error":{"code":"secret-anything"}}"#,
+        )
+        .await;
+        assert!(!r.unwrap_err().to_string().contains("secret-anything"));
+    }
+    #[tokio::test]
+    async fn incomplete_or_failed_sse_is_not_reported_as_success() {
+        let (r, text) = run(
+            200,
+            &["text/event-stream"],
+            "",
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Часть\"}\n\n",
+        )
+        .await;
+        assert_eq!(text, "Часть");
+        assert!(r.unwrap_err().to_string().contains("до response.completed"));
+        let (r, text) = run(
+            200,
+            &["text/event-stream"],
+            "",
+            "data: {\"type\":\"response.failed\",\"error\":\"secret\"}\n\n",
+        )
+        .await;
+        assert!(text.is_empty() && !r.unwrap_err().to_string().contains("secret"));
     }
 }

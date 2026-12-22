@@ -12,6 +12,17 @@ jobs:
       - name: Format, lint, test, build and verify extracted ZIP
         shell: pwsh
         run: ./scripts/qa.ps1
+      - name: Run actual local English and Russian OCR from extracted portable (synthetic files only)
+        shell: pwsh
+        run: ./scripts/qa-ocr-hosted.ps1 -AllowFixtureDownloads
+      - name: Upload verified portable QA candidate (not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-portable-V4-local-preview
+          path: dist/Aurora-portable-V4-local-preview.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
   audit:
     runs-on: ubuntu-latest
     steps:

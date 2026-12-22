@@ -326,11 +326,15 @@ impl Store {
     }
     fn limit<T>(&self, s: &Session, rev: i64, res: &aurora_intelligence::Result<T>) -> Result<()> {
         if matches!(res,Err(e) if *e==plan::LIMIT || *e==plan::RATE) {
-            self.db.execute(
-                "UPDATE accounts SET limited=1 WHERE id=? AND rev=?",
-                params![s.client_id, rev],
-            )?;
+            self.pause(s, rev)?;
         }
+        Ok(())
+    }
+    fn pause(&self, s: &Session, rev: i64) -> Result<()> {
+        self.db.execute(
+            "UPDATE accounts SET limited=1 WHERE id=? AND rev=?",
+            params![s.client_id, rev],
+        )?;
         Ok(())
     }
     pub async fn send<F: std::future::Future<Output = bool>>(
@@ -364,7 +368,9 @@ impl Store {
             self.history.remember(q, &answer);
         }
 
-        self.limit(&s, rev, &r)?;
+        if r.as_ref().is_err_and(|e| e.pauses_plan()) {
+            self.pause(&s, rev)?;
+        }
         Ok(r?)
     }
 }
