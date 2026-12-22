@@ -1,0 +1,24 @@
+name: V5 formatting verification
+on:
+  push:
+    branches:
+      - qa/format-v5-6587592
+permissions:
+  contents: read
+jobs:
+  formatter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup component add rustfmt
+      - name: Produce exact formatter delta; do not modify product branches
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          rustfmt --version
+          cargo fmt --all
+          cargo fmt --all -- --check
+          git diff --check
+          echo "FORMAT_PATCH_BASE64:$(git diff --binary | gzip -c | base64 -w0)"
