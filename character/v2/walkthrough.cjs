@@ -1,0 +1,28 @@
+const {chromium}=require('playwright'),fs=require('fs')
+;(async()=>{
+let b=await chromium.launch({channel:'msedge'})
+try{
+const size={width:1600,height:1000}
+let context=await b.newContext({viewport:size,recordVideo:{dir:'record',size}})
+const p=await context.newPage()
+const wait=t=>p.waitForTimeout(t)
+const click=id=>p.click('#'+id)
+const set=(id,v)=>p.selectOption('#'+id,v)
+await p.goto(require('url').pathToFileURL(process.cwd()+'/Studio-V2.html').href)
+await p.waitForFunction(()=>window.qa)
+await wait(850)
+await click('face');await wait(1350)
+await click('compare');await wait(1400);await click('compare')
+await set('mode','v1');await wait(1150);await set('mode','beauty')
+await p.locator('#smile').focus();await p.keyboard.press('End');await wait(980);await p.keyboard.press('Home')
+await set('lighting','Side');await wait(970);await set('lighting','Studio')
+await set('mode','wire');await wait(1000);await set('mode','beauty')
+await click('full');await wait(950)
+await set('set','Casual');await wait(1150);await set('bottom','Pleats');await wait(880)
+await set('set','Original');await wait(850)
+await set('mode','bone');await wait(940)
+await set('mode','beauty');await click('orbit');await wait(4300)
+await click('pause');await click('full');await wait(720)
+const video=p.video();await context.close();await video.saveAs('Studio-session.webm')
+}finally{await b.close()}
+})()
