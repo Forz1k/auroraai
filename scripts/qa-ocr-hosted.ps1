@@ -56,14 +56,41 @@ try {
     }
     Check-Ocr 'eng' "$fixtures/eng.png" 0 '^AURORA LOCAL 42$'
     Check-Ocr 'rus' "$fixtures/rus.png" 0 '^АВРОРА ТЕКСТ 42$'
-    # No actual account receives extra privileges. Test policy for a foreign SID
-    # even with the CI runner elevated; remove that ACE before proceeding.
-    $phantom='*S-1-5-21-184819125-194107988-2516641044-981731'
-    foreach($row in @(@($engine,'WD'),@("$engine/tessdata",'DC'),@("$engine/tessdata/eng.traineddata",'WDAC'))){
-        $obj=$row[0];$right=$row[1]
-        Set-FixtureAcl -Arguments @($obj,'/grant',("${phantom}:($right)"))
-        Check-Ocr 'eng' "$fixtures/eng.png" 5 'INTEGRITY_ERROR'
-        Set-FixtureAcl -Arguments @($obj,'/remove:g',$phantom)
+    # Work with a numeric SID throughout: the disposable runner has no such account.
+    # No name lookup, no inherited grants, and no ACL changes outside this new fixture.
+    $phantom=[System.Security.Principal.SecurityIdentifier]::new('S-1-5-21-184819125-194107988-2516641044-981731')
+    $access=[System.Security.AccessControl.AccessControlSections]::Access
+    foreach($row in @(
+        @($engine,[System.Security.AccessControl.FileSystemRights]::CreateFiles),
+        @("$engine/tessdata",[System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles),
+        @("$engine/tessdata/eng.traineddata",[System.Security.AccessControl.FileSystemRights]::ChangePermissions)
+    )){
+        $item=Get-Item -LiteralPath $row[0]
+        $right=$row[1]
+        $acl=[IO.FileSystemAclExtensions]::GetAccessControl($item,$access)
+        $before=$acl.GetSecurityDescriptorBinaryForm()
+        $rule=[System.Security.AccessControl.FileSystemAccessRule]::new(
+            $phantom,$right,[System.Security.AccessControl.InheritanceFlags]::None,
+            [System.Security.AccessControl.PropagationFlags]::None,[System.Security.AccessControl.AccessControlType]::Allow)
+        try {
+            $acl.AddAccessRule($rule)
+            [IO.FileSystemAclExtensions]::SetAccessControl($item,$acl)
+            $actual=[IO.FileSystemAclExtensions]::GetAccessControl($item,$access)
+            $grants=@($actual.GetAccessRules($true,$false,[System.Security.Principal.SecurityIdentifier]) | Where-Object {
+                $_.IdentityReference.Value -eq $phantom.Value -and $_.AccessControlType -eq 'Allow' -and
+                    $_.InheritanceFlags -eq 'None' -and ($_.FileSystemRights -band $right) -eq $right
+            })
+            if($grants.Count -ne 1){throw "Negative fixture ACE not installed: $right"}
+            Check-Ocr 'eng' "$fixtures/eng.png" 5 'INTEGRITY_ERROR'
+        } finally {
+            $acl.SetSecurityDescriptorBinaryForm($before,$access)
+            [IO.FileSystemAclExtensions]::SetAccessControl($item,$acl)
+            $restored=[IO.FileSystemAclExtensions]::GetAccessControl($item,$access)
+            if([Convert]::ToBase64String($before) -cne [Convert]::ToBase64String($restored.GetSecurityDescriptorBinaryForm())){
+                throw "Fixture DACL not restored byte-for-byte: $right"
+            }
+        }
+        Write-Output "Negative OCR ACL rejected and restored: $right"
     }
     Check-Ocr 'eng' "$fixtures/eng.png" 0 '^AURORA LOCAL 42$'
     # Withdraw one fixture model; do not skip a failed positive test as unavailable.
