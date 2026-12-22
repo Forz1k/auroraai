@@ -1,0 +1,19 @@
+name: V6.1 formatter and source checks
+on:
+  push:
+    branches:
+      - 'qa/format-v61-9dcb773'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup component add rustfmt
+      - run: |
+          cargo fmt --all
+          cargo fmt --all -- --check
+          git diff --check
+          python3 scripts/qa_actions_v6.py -v
+          echo "FORMAT_PATCH_BASE64:$(git diff --binary | gzip -c | base64 -w0)"
