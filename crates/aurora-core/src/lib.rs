@@ -179,7 +179,8 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
         mode: &Mode,
         emit: impl FnMut(String) -> F,
     ) -> Result<()> {
-        self.request_with_cancel(source,input,profile,mode,None,emit).await
+        self.request_with_cancel(source, input, profile, mode, None, emit)
+            .await
     }
     async fn request_with_cancel<F: std::future::Future<Output = bool>>(
         &mut self,

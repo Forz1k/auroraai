@@ -1,14 +1,14 @@
 pub mod actions;
 mod memory;
 mod process_summary;
-mod windows;
 mod utility;
+mod windows;
 use crate::{Result, Source};
 pub use memory::{context, init, remember};
 use rusqlite::{params, Connection};
 use std::time::Duration;
-use windows::Media;
 use utility::App;
+use windows::Media;
 
 pub fn due(db: &Connection) -> Result<Vec<String>> {
     let mut stmt = db.prepare("DELETE FROM reminders WHERE due<=unixepoch() RETURNING body")?;
@@ -170,11 +170,17 @@ fn parse(q: &str) -> Result<Option<Tool<'_>>> {
             }
             "/cancel" => Cancel(arg.parse()?),
             "запусти" => {
-                let noun=arg.strip_suffix(" CONFIRM").unwrap_or(arg);
-                let app=App::from_noun(noun).ok_or("Приложение не разрешено")?;
-                if noun==arg { return Err(format!("Для запуска сначала введи /actions preview запусти {}.",app.noun()).into()); }
+                let noun = arg.strip_suffix(" CONFIRM").unwrap_or(arg);
+                let app = App::from_noun(noun).ok_or("Приложение не разрешено")?;
+                if noun == arg {
+                    return Err(format!(
+                        "Для запуска сначала введи /actions preview запусти {}.",
+                        app.noun()
+                    )
+                    .into());
+                }
                 LaunchHint(app)
-            },
+            }
             "/open" => Open(confirmed(arg)?),
             "/folder" if arg == "CONFIRM" => Folder,
             "/files" if !arg.is_empty() && arg.len() < 128 => Search(arg),

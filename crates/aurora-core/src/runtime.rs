@@ -504,18 +504,45 @@ mod provider_entry_tests {
     }
     #[test]
     fn legacy_utility_control_migrates_locally_without_spawning_or_authorizing_speech() {
-        let rt=Runtime::with(Ok(app()),Arc::new(||{}));
-        let mode=Mode::ChatGpt(crate::Choice{continue_cloud:false,registration:"unregistered".into(),model:"fixture".into()});
-        for name in ["блокнот","калькулятор"]{
-            let old=format!("запусти {name} CONFIRM");
-            let hint=offline_answer(&rt,Source::Keyboard,&old,mode.clone());
-            assert!(hint.iter().any(|e|matches!(e,Event::Part(v) if v.starts_with("Ничего не запущено:"))));
-            assert!(offline_answer(&rt,Source::Speech,&old,mode.clone()).iter().any(|e|matches!(e,Event::Done(Err(_)))));
-            let p=offline_answer(&rt,Source::Keyboard,&format!("/actions preview запусти {name}"),mode.clone());
-            let preview=p.iter().find_map(|e|if let Event::Actions(Some(v))=e {Some(v)}else{None}).unwrap();
+        let rt = Runtime::with(Ok(app()), Arc::new(|| {}));
+        let mode = Mode::ChatGpt(crate::Choice {
+            continue_cloud: false,
+            registration: "unregistered".into(),
+            model: "fixture".into(),
+        });
+        for name in ["блокнот", "калькулятор"] {
+            let old = format!("запусти {name} CONFIRM");
+            let hint = offline_answer(&rt, Source::Keyboard, &old, mode.clone());
+            assert!(hint
+                .iter()
+                .any(|e| matches!(e,Event::Part(v) if v.starts_with("Ничего не запущено:"))));
+            assert!(offline_answer(&rt, Source::Speech, &old, mode.clone())
+                .iter()
+                .any(|e| matches!(e, Event::Done(Err(_)))));
+            let p = offline_answer(
+                &rt,
+                Source::Keyboard,
+                &format!("/actions preview запусти {name}"),
+                mode.clone(),
+            );
+            let preview = p
+                .iter()
+                .find_map(|e| {
+                    if let Event::Actions(Some(v)) = e {
+                        Some(v)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap();
             assert!(preview.scope().contains("окно не проверяется"));
-            let cancelled=offline_answer(&rt,Source::Keyboard,&preview.cancel_command(),mode.clone());
-            assert!(cancelled.iter().any(|e|matches!(e,Event::Done(Ok(())))));
+            let cancelled = offline_answer(
+                &rt,
+                Source::Keyboard,
+                &preview.cancel_command(),
+                mode.clone(),
+            );
+            assert!(cancelled.iter().any(|e| matches!(e, Event::Done(Ok(())))));
         }
     }
     #[test]

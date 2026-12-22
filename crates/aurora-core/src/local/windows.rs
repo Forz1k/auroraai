@@ -1,5 +1,5 @@
-use crate::Result;
 use super::utility::{self, App, Observed};
+use crate::Result;
 use std::{os::windows::fs::MetadataExt, path::PathBuf, process::Command, time::Duration};
 use windows_sys::Win32::{
     Foundation::FILETIME,
@@ -78,9 +78,9 @@ pub fn search(query: String) -> Result<String> {
         names.join("\n")
     })
 }
-pub fn open_text(name:&str) -> Result<String> {
-    let mut cmd=utility::app_command(App::Notepad)?;
-    cmd.arg(validate_file(&path_root()?,name)?);
+pub fn open_text(name: &str) -> Result<String> {
+    let mut cmd = utility::app_command(App::Notepad)?;
+    cmd.arg(validate_file(&path_root()?, name)?);
     spawn(cmd)
 }
 pub fn folder() -> Result<String> {
@@ -94,11 +94,13 @@ pub fn folder() -> Result<String> {
     spawn(cmd)
 }
 fn spawn(cmd: Command) -> Result<String> {
-    let (child,state)=utility::spawn_once(cmd)?;
+    let (child, state) = utility::spawn_once(cmd)?;
     match state {
-        Observed::ExitedError=>return Err("Приложение завершилось с ошибкой".into()),
-        Observed::UnknownAfterSpawn=>return Err("Процесс создан, но его состояние недоступно".into()),
-        _=>()
+        Observed::ExitedError => return Err("Приложение завершилось с ошибкой".into()),
+        Observed::UnknownAfterSpawn => {
+            return Err("Процесс создан, но его состояние недоступно".into())
+        }
+        _ => (),
     }
     Ok(format!(
         "Создан процесс PID {}. Открытие окна не подтверждено.",
