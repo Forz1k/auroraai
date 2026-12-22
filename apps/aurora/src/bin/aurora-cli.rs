@@ -1,5 +1,5 @@
 use aurora_core::{Assistant, Result, Source, HELP};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
 fn main() -> Result<()> {
     if let Some(code) = aurora_vision::dispatch_worker() {
         std::process::exit(code)
@@ -71,6 +71,11 @@ fn main() -> Result<()> {
     }
     for line in io::stdin().lock().lines() {
         let q = line?;
+        if aurora_core::local::actions::is_command(&q)
+            && source == Source::Keyboard && !io::stdin().is_terminal() {
+            eprintln!("Для планов открой интерактивный терминал: ввод из конвейера запрещён.");
+            continue;
+        }
         if let Err(e) = app.ask(source, &q, |s| {
             print!("{s}");
             io::stdout().flush().is_ok()

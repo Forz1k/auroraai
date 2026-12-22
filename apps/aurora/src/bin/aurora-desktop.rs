@@ -31,7 +31,11 @@ const MINT: C = C::from_rgb(99, 232, 206);
 const BG: C = C::from_rgb(11, 17, 29);
 const CARD: C = C::from_rgb(22, 32, 49);
 const BLUE: C = C::from_rgb(143, 171, 255);
+#[path="desktop/action_editor.rs"]
+mod action_editor;
 struct Desktop {
+    actions: action_editor::Editor,
+    actions_job: bool,
     rt: Runtime,
     vision: vision::Vision,
     personality_editor: Option<personality_editor::Editor>,
@@ -90,6 +94,8 @@ impl Desktop {
             onboarded: false,
         });
         Self {
+            actions: Default::default(),
+            actions_job: false,
             vision: Default::default(),
             personality_editor: None,
             rt,
@@ -211,6 +217,10 @@ impl Desktop {
                 turn.stop();
             }
         }
+        if self.active.is_some() && self.actions_job {
+            self.actions.output.push_str("\nОстановлено. Подтверждённые шаги проверь в журнале.");
+            self.actions.preview=None;
+        }
         self.checks.cancel();
         self.active = None;
         self.speaker = None;
@@ -255,12 +265,17 @@ impl Desktop {
             Routing::Local => Mode::Local,
         };
         let first = q.split_whitespace().next().unwrap_or("");
+        self.actions_job = aurora_core::local::actions::is_command(&q);
         self.work_job = first.eq_ignore_ascii_case("/work");
-        self.settings_job = self.work_job
+        self.settings_job = self.actions_job || self.work_job
             || first.eq_ignore_ascii_case("/chatgpt")
             || first.eq_ignore_ascii_case("/ollama")
             || first.eq_ignore_ascii_case("/personality");
-        if self.work_job {
+        if self.actions_job {
+            self.actions.open=true;
+            self.actions.output.clear();
+            self.actions.preview=None;
+        } else if self.work_job {
             self.work_result.clear();
         } else if self.settings_job {
             self.settings_result.clear();
@@ -278,7 +293,9 @@ impl Desktop {
     fn task_failed(&mut self, e: String) {
         self.request_failed = true;
         self.checks.finish(false);
-        if self.work_job {
+        if self.actions_job {
+            self.actions.output.push_str(&format!("\nОшибка: {e}"));
+        } else if self.work_job {
             self.work_result = e;
         } else if self.settings_job {
             self.settings_result = e;
@@ -369,6 +386,11 @@ impl Desktop {
                 Err(_) => break,
             };
             match ev {
+                Event::Actions(p) => {
+                    if let Some(v)=&p { ctx.request_repaint_after(v.valid_for()); }
+                    self.actions.preview=p;
+                }
+                Event::Part(s) if self.actions_job => { self.actions.output.push_str(&s); }
                 Event::LocalModels(model, available) => {
                     self.checks.observe(Probe::Local, available.len());
                     self.model = model;
@@ -629,6 +651,13 @@ impl eframe::App for Desktop {
                     if self.view_error { ui.colored_label(C::LIGHT_RED, "Оформление не прочитано или не сохранено; неизвестные настройки не перезаписаны."); }
                     if self.prefs_error { ui.colored_label(C::LIGHT_RED, "Настройки не прочитаны или не сохранены. Профиль действует в этом окне."); }
                 });
+                let action_busy=self.busy();
+                if let Some(command)=self.actions.show(ui, action_busy, self.active.is_some() && self.actions_job){
+                    match command{
+                        action_editor::Intent::Stop=>self.stop(),
+                        action_editor::Intent::Submit(cmd)=>self.submit(Source::Keyboard,cmd),
+                    }
+                }
                 ui.collapsing("Распознать текст с изображения · локально",|ui|self.vision.ui(ui));
                 ui.collapsing("Память проектов · только на этом устройстве", |ui| {
                     ui.label("Команды действуют только на указанный проект. Не отправляются моделям и не озвучиваются.");

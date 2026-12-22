@@ -70,6 +70,7 @@ impl Profile {
 }
 #[derive(Debug)]
 pub enum Event {
+    Actions(Option<super::local::actions::Preview>),
     Part(String),
     Done(Result<(), String>),
     PlanInfo(super::intelligence::Info),
@@ -150,10 +151,13 @@ impl Runtime {
  let ok=out.send(Event::Part(part)).await.is_ok();
  wake();ok
  }).await.map_err(|e|e.to_string());
+ if source==Source::Keyboard && super::local::actions::is_command(&q){
+ let _=out.send(Event::Actions(a.actions.preview())).await;wake();
+ }
  if source==Source::Keyboard && q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/ollama")){
  let _=out.send(Event::LocalModels(a.model.clone(),a.local_catalog.clone())).await;wake();
  }
- if source==Source::Keyboard && !q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/personality")) && (!matches!(mode,Mode::Local)||q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/chatgpt"))){
+ if source==Source::Keyboard && !super::local::actions::is_command(&q) && !q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/personality")) && (!matches!(mode,Mode::Local)||q.split_whitespace().next().is_some_and(|x|x.eq_ignore_ascii_case("/chatgpt"))){
  if let Some(info)=a.plan.as_ref().and_then(|p|p.info().ok()){let _=out.send(Event::PlanInfo(info)).await;wake();}
  }
  result
@@ -186,6 +190,9 @@ impl Runtime {
         mode: Mode,
         background: bool,
     ) -> Result<Task, &'static str> {
+        if background && super::local::actions::is_command(&q) {
+            return Err("План требует явного действия пользователя");
+        }
         if background && !matches!(mode, Mode::Local) {
             return Err("Фоновые запросы в облако запрещены");
         }
@@ -376,6 +383,22 @@ mod provider_entry_tests {
                 true
             )
             .is_err());
+    }
+    #[test]
+    fn reviewed_actions_route_locally_even_with_disconnected_plan() {
+        let rt=Runtime::with(Ok(app()),Arc::new(||{}));
+        let mode=Mode::ChatGpt(crate::Choice{continue_cloud:false,registration:"invalid-fixture".into(),model:"fixture".into()});
+        let make="/actions preview дата; таймер на 5 минут";
+        assert!(rt.submit_routed(Source::Keyboard,make.into(),Profile::Offline,Mode::Local,true).is_err());
+        assert!(offline_answer(&rt,Source::Speech,make,mode.clone()).iter().any(|e|matches!(e,Event::Done(Err(_)))));
+        let events=offline_answer(&rt,Source::Keyboard,make,mode.clone());
+        assert!(!events.iter().any(|e|matches!(e,Event::PlanInfo(_))));
+        let p=events.iter().find_map(|e|if let Event::Actions(Some(v))=e {Some(v)} else {None}).unwrap();
+        let done=offline_answer(&rt,Source::Keyboard,&p.run_command(),mode.clone());
+        assert!(done.iter().any(|e|matches!(e,Event::Done(Ok(())))));
+        assert!(done.iter().any(|e|matches!(e,Event::Part(v) if v.contains("/cancel 1"))));
+        let replay=offline_answer(&rt,Source::Keyboard,&p.run_command(),mode);
+        assert!(replay.iter().any(|e|matches!(e,Event::Done(Err(_)))));
     }
     #[test]
     fn unavailable_credential_store_does_not_break_local_core() {

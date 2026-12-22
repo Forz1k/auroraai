@@ -70,3 +70,23 @@ fn project_memory_stays_out_of_legacy_recall_chat_context_and_voice() {
         .is_err());
     assert!(ask(&mut a, "/work list проект").contains("#1 номер"));
 }
+
+#[test]
+fn action_receipt_is_ephemeral_but_created_timer_survives_reopen_and_revocation() {
+    let path=std::env::temp_dir().join(format!("aurora-plan-{}.db",uuid::Uuid::new_v4()));
+    let open=|| Assistant::new(Connection::open(&path).unwrap(),"fixture".into()).unwrap();
+    let mut a=open();
+    let p=ask(&mut a,"/actions preview дата; таймер на 5 минут");
+    let run=p.lines().find(|line|line.starts_with("/actions run ")).unwrap();
+    assert!(ask(&mut a,run).contains("/cancel 1"));
+    drop(a);
+    let mut b=open();
+    assert!(b.ask(Source::Keyboard,run,|_|true).is_err());
+    assert!(ask(&mut b,"таймеры").contains("Таймер завершён"));
+    assert!(ask(&mut b,"/cancel 1").contains("отменён"));
+    drop(b);
+    let c=Connection::open(&path).unwrap();
+    assert!(aurora_core::local::due(&c).unwrap().is_empty());
+    drop(c);
+    std::fs::remove_file(path).unwrap();
+}

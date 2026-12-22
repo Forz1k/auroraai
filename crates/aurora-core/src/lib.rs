@@ -8,7 +8,7 @@ pub mod personality;
 pub mod presence;
 pub use aurora_intelligence::{Choice, Mode};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub const HELP:&str="Время • Система • Запомни <текст> • Память • Найди <слово> • /forget <номер> CONFIRM • Журнал • Модель • 12 + 5. По умолчанию остальные вопросы получает локальная Ollama. Настройки ChatGPT: /chatgpt status, /chatgpt login, /chatgpt models. Облако принимает только явно введённый текст, не заметки. История по умолчанию выключена. Команды /history 30, /profile ключ=значение, /recall слово, /voice safe. Проектная память: /work help. Стиль ответа: /personality status. Справка по командам — в README.";
+pub const HELP:&str="Время • Система • Запомни <текст> • Память • Найди <слово> • /forget <номер> CONFIRM • Журнал • Модель • 12 + 5. По умолчанию остальные вопросы получает локальная Ollama. Настройки ChatGPT: /chatgpt status, /chatgpt login, /chatgpt models. Облако принимает только явно введённый текст, не заметки. История по умолчанию выключена. Команды /history 30, /profile ключ=значение, /recall слово, /voice safe. Проектная память: /work help. Стиль ответа: /personality status. Локальные действия: /actions help. Справка по командам — в README.";
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Source {
     Keyboard,
@@ -59,6 +59,7 @@ fn data_dir() -> Result<PathBuf> {
 }
 
 pub struct Assistant {
+    actions: local::actions::Session,
     db: Connection,
     model: String,
     history: [Vec<Value>; 2],
@@ -98,6 +99,7 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
         db.busy_timeout(Duration::from_millis(80))?;
         local::init(&db)?;
         Ok(Self {
+            actions: Default::default(),
             endpoint: "http://127.0.0.1:11434/api/chat".into(),
             db,
             model,
@@ -112,7 +114,7 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
         q: &str,
         mut emit: impl FnMut(&str) -> bool,
     ) -> Result<()> {
-        if q.split_whitespace()
+        if local::actions::is_command(q) || q.split_whitespace()
             .next()
             .is_some_and(|s| s.eq_ignore_ascii_case("/personality"))
         {
@@ -179,6 +181,9 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
         let q = input.trim();
         if q.is_empty() || q.len() > 8192 {
             return Err("Допустимо от 1 до 8192 байт".into());
+        }
+        if local::actions::is_command(q) {
+            return self.actions.command(&self.db, source, &q["/actions".len()..], emit).await;
         }
         if q.split_whitespace()
             .next()

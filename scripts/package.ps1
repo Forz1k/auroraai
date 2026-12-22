@@ -17,7 +17,7 @@ try {
     foreach ($bin in 'aurora-cli','aurora-desktop','aurora-listen','aurora-voice-studio') {
         Copy-Item -LiteralPath "$ReleaseDir/$bin.exe" -Destination $stage.FullName
     }
-    foreach ($path in 'scripts/install-speech.ps1','models/manifests/vosk-model-small-ru-0.22.json','docs/VOICE_A_V3.md','docs/INTELLIGENCE_V3.md','docs/ROADMAP_V3_V9.md','docs/VISION_V4.md') {
+    foreach ($path in 'scripts/install-speech.ps1','models/manifests/vosk-model-small-ru-0.22.json','docs/VOICE_A_V3.md','docs/INTELLIGENCE_V3.md','docs/ROADMAP_V3_V9.md','docs/VISION_V4.md','docs/ACTIONS_V6.md') {
         $dest = Join-Path $stage.FullName $path
         New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
         Copy-Item -LiteralPath "$root/$path" -Destination $dest
@@ -55,7 +55,7 @@ start "" "%~dp0aurora-desktop.exe"
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source commit' }
     $tree = (git -C $root rev-parse 'HEAD^{tree}').Trim()
     if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source tree' }
-    [ordered]@{candidate='V5.2-personality'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
+    [ordered]@{candidate='V6.0-actions'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
     $leaves = @(Get-ChildItem -LiteralPath $stage.FullName -Recurse -File | Sort-Object FullName)
     $leaves | ForEach-Object { $rel=$_.FullName.Substring($stage.FullName.Length + 1).Replace('\','/'); "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel" } | Set-Content -LiteralPath "$($stage.FullName)/SHA256SUMS.txt" -Encoding ascii
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -109,7 +109,23 @@ start "" "%~dp0aurora-desktop.exe"
     $reset = (& $cli '/personality reset CONFIRM' | Out-String)
     if ($LASTEXITCODE -ne 0 -or $reset -notmatch 'Спокойный') { throw 'Packaged personality reset failed' }
     Write-Output 'Extracted CLI: isolated style selection, reopen and reset verified; no inference.'
-    $zip = Join-Path $dist.FullName 'Aurora-portable-V5.2-personality.zip'
+    # Verify a real packaged preview is non-executing; cross-process tickets
+    # are not transferable. The CI never auto-approves an interactive CLI.
+    $preview = (& $cli '/actions preview дата; таймер на 5 минут' | Out-String)
+    if ($LASTEXITCODE -ne 0 -or $preview -notmatch '/actions run ([0-9a-f]{32}) CONFIRM') { throw 'Packaged action preview failed' }
+    $ticket = $Matches[1]
+    $replay = (& $cli "/actions run $ticket CONFIRM" 2>&1 | Out-String)
+    if ($LASTEXITCODE -eq 0 -or $replay -notmatch 'Нет такого действующего плана') { throw 'Cross-session ticket accepted or rejection reason missing' }
+    $timers = (& $cli 'таймеры' | Out-String)
+    if ($LASTEXITCODE -ne 0 -or $timers -notmatch 'Нет записей') { throw 'Preview changed timer state' }
+    $actionSpeech = '/actions preview дата' | & $cli --speech 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0 -or $actionSpeech -notmatch 'только с клавиатуры') { throw 'Speech approved action plan' }
+    $pipeRun = '/actions preview дата' | & $cli 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0 -or $pipeRun -notmatch 'ввод из конвейера запрещён' -or $pipeRun -match '/actions run [0-9a-f]{32}') { throw 'Packaged interactive input accepted redirected actions' }
+    $localWhenCloudSelected = (& $cli --plan disconnected-fixture '/actions preview дата' | Out-String)
+    if ($LASTEXITCODE -ne 0 -or $localWhenCloudSelected -notmatch 'Предпросмотр') { throw 'Local action command unexpectedly required a provider account' }
+    Write-Output 'Extracted CLI: no-op preview, single-process ticket and explicit-keyboard gate verified.'
+    $zip = Join-Path $dist.FullName 'Aurora-portable-V6.0-actions.zip'
     Copy-Item -LiteralPath "$temp/archive.zip" -Destination $zip -Force
     Get-FileHash -LiteralPath $zip -Algorithm SHA256
 } finally {

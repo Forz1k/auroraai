@@ -1,3 +1,4 @@
+pub mod actions;
 mod memory;
 mod windows;
 use crate::{Result, Source};
@@ -16,6 +17,7 @@ pub fn due(db: &Connection) -> Result<Vec<String>> {
 
 #[derive(Debug)]
 enum Tool<'a> {
+    Clock,
     System,
     Load,
     Date(i32),
@@ -44,6 +46,7 @@ impl Tool<'_> {
     fn schema(&self) -> (&'static str, Grant) {
         use Grant::*;
         match self {
+            Self::Clock => ("clock", Public),
             Self::System => ("system", Public),
             Self::Load => ("cpu", Public),
             Self::Date(_) => ("date", Public),
@@ -129,6 +132,7 @@ fn parse(q: &str) -> Result<Option<Tool<'_>>> {
     let normalized = q.trim_end_matches(['.', '!', '?']).to_lowercase();
     use Tool::*;
     Ok(Some(match normalized.as_str() {
+        "время" | "который час" | "сколько времени" => Clock,
         "система" => System,
         "нагрузка" | "нагрузка компьютера" => Load,
         "дата" | "сегодня" | "какая сегодня дата" | "какое сегодня число" => {
@@ -192,9 +196,16 @@ fn parse(q: &str) -> Result<Option<Tool<'_>>> {
     }))
 }
 
+fn insert_timer(db: &Connection, seconds: i64, body: &str) -> Result<(i64,i64)> {
+    use rusqlite::OptionalExtension;
+    let timer=db.query_row("INSERT INTO reminders(due,body) SELECT unixepoch()+?,? WHERE (SELECT count(*) FROM reminders)<64 RETURNING id,due",params![seconds,body],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    timer.ok_or_else(|| "Достигнут лимит таймеров".into())
+}
+
 async fn execute(db: &Connection, tool: Tool<'_>) -> Result<String> {
     use Tool::*;
     match tool {
+        Clock => Ok(crate::clock()),
         System => crate::system(),
         Load => windows::load().await,
         Date(n) => Ok(db.query_row(
@@ -214,11 +225,8 @@ async fn execute(db: &Connection, tool: Tool<'_>) -> Result<String> {
         Media(m) => windows::media(m),
         Minimize => windows::minimize().await,
         Timer(secs, body) => {
-            let n=db.execute("INSERT INTO reminders(due,body) SELECT unixepoch()+?,? WHERE (SELECT count(*) FROM reminders)<64",params![secs,body])?;
-            if n == 0 {
-                return Err("Достигнут лимит таймеров".into());
-            }
-            Ok(format!("Таймер №{} через {secs} с", db.last_insert_rowid()))
+            let (id,_) = insert_timer(db,secs,body)?;
+            Ok(format!("Таймер №{id} через {secs} с"))
         }
         Timers | Notes(_) => {
             let (sql,term)=match tool{
@@ -329,24 +337,7 @@ async fn dispatch(db: &Connection, source: Source, tool: Tool<'_>) -> Result<Too
 
 pub async fn handle(db: &Connection, source: Source, q: &str) -> Result<Option<String>> {
     if let Some(plan) = q.strip_prefix("/plan ") {
-        let steps = plan.split(';').map(str::trim).collect::<Vec<_>>();
-        if steps.len() > 6 {
-            return Err("Не больше шести шагов".into());
-        }
-        let mut tools = Vec::new();
-        for step in steps {
-            let tool = parse(step)?.ok_or("Шаг неизвестен")?;
-            if tool.schema().1 != Grant::Public {
-                return Err("План поддерживает только общие сведения".into());
-            }
-            tools.push(tool);
-        }
-        let mut answer = Vec::new();
-        for tool in tools {
-            let row = dispatch(db, source, tool).await?;
-            answer.push(format!("{} · {}", row.name, row.output))
-        }
-        return Ok(Some(answer.join("\n")));
+        return Ok(Some(actions::legacy(db, source, plan).await?));
     }
     match parse(q) {
         Ok(Some(tool)) => Ok(Some(dispatch(db, source, tool).await?.output)),
