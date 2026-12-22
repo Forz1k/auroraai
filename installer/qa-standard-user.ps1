@@ -18,7 +18,7 @@ $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{AA87B3BB-0758-4
 $link=Join-Path ([Environment]::GetFolderPath('Programs')) 'Aurora AI Private\Aurora AI.lnk'
 foreach($p in @($root,(Split-Path $profile -Parent),$legacy,$portable,$reg,$link)){Check (!(Test-Path -LiteralPath $p)) 'Refuse preexisting footprint'}
 $out=Join-Path $PSScriptRoot 'results'
-$setup=Join-Path $PSScriptRoot 'Aurora-Private-Setup-V9.0-x64.exe'
+$setup=Join-Path $PSScriptRoot 'Aurora-Private-Setup-V9.1-x64.exe'
 $provenance=Get-Content -Raw -LiteralPath "$PSScriptRoot/INSTALLER_PROVENANCE.json"|ConvertFrom-Json
 Check ((Get-FileHash -LiteralPath $setup).Hash -eq $provenance.setup_sha256) 'Mismatched installer'
 function Install([string]$extra=''){
@@ -90,7 +90,7 @@ Check ($left.Count -eq 1 -and $left[0].Name -eq 'user-owned-fixture.txt' -and [I
 Check ((Hash "$profile\assistant.db") -eq $before -and (Hash "$legacy\chatgpt-registration.db") -eq $lh -and (Hash "$portable\assistant.db") -eq $ph) 'Profile or legacy data altered during QA'
 $own=@(Get-Process | Where-Object {$_.ProcessName -like 'aurora-*' -and $_.Path -and $_.Path.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)})
 Check ($own.Count -eq 0) 'Installed child process remained'
-[ordered]@{candidate='V9.0-private-setup';source_commit=$provenance.source_commit;source_tree=$provenance.source_tree;setup_sha256=$provenance.setup_sha256;
+[ordered]@{candidate='V9.1-nvml-receipt';source_commit=$provenance.source_commit;source_tree=$provenance.source_tree;setup_sha256=$provenance.setup_sha256;
 environment='disposable hosted Windows standard account';windows=[Environment]::OSVersion.Version.ToString();installed_leaves=$n;
 fresh_install='PASS';standard_cli='PASS';start_menu_target='PASS';interactive_shortcut_click='NOT_RUN';isolated_registration_and_voice='PASS';
 live_process_refusal='PASS';live_process_refusal_exit=$deny;reinstall_same_candidate_existing_profile='PASS';upgrade_across_versions='NOT_RUN';installed_rollback='NOT_RUN';

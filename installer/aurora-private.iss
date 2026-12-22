@@ -8,7 +8,7 @@
 [Setup]
 AppId={{AA87B3BB-0758-494B-B1D5-CC87E9837109}
 AppName=Aurora AI Private
-AppVersion=9.0.0
+AppVersion=9.1.0
 AppPublisher=Aurora AI project (private QA)
 DefaultDirName={localappdata}\Programs\AuroraAI.Private
 UsePreviousAppDir=no
@@ -19,7 +19,7 @@ ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.19045
 OutputDir={#OutputRoot}
-OutputBaseFilename=Aurora-Private-Setup-V9.0-x64
+OutputBaseFilename=Aurora-Private-Setup-V9.1-x64
 Compression=lzma2/fast
 SolidCompression=yes
 CloseApplications=no

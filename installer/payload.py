@@ -8,7 +8,7 @@ import stat
 import sys
 import zipfile
 
-CANDIDATE = "V9.0-private-setup"
+CANDIDATE = "V9.1-nvml-receipt"
 MARK = b"AuroraAI-Private-Install-V1-ID!!"
 BINS = {"aurora-"+s+".exe" for s in ("cli","desktop","listen","voice-studio","sdk-host","sdk-client")}
 REQUIRED = BINS | {"README.md", "BUILD_PROVENANCE.json", "start-portable.cmd", "SHA256SUMS.txt",

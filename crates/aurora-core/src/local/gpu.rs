@@ -1,14 +1,62 @@
 //! One on-demand, read-only sample of a uniquely reported NVIDIA device.
 //! NVML is optional. No service, polling, child, identifier or per-process query.
+// These closed enums are the entire public diagnostic vocabulary. No path, PID,
+// certificate, environment variable, driver string or raw error is formatted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Point {
+    Busy, SystemDirectory, ApplicationPath, ApplicationRedirection, PathAttributes,
+    FilePin, FileType, ActivationRedirection, PreloadedModule, SignedLoader, LoadedPath,
+    ExportInit, ExportShutdown, ExportCount, ExportDevice, DriverInit, DeviceCount, DeviceHandle,
+}
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) enum Note {
+    #[default]
+    Ok, Missing, Denied, Busy, BadImage, SignaturePolicy, Unsupported, DriverUnavailable,
+    DeviceLost, Invalid, Ambiguous, Other,
+}
+impl Note {
+    #[cfg(any(windows, test))]
+    fn win(code: Option<i32>) -> Self {
+        match code {
+            Some(2 | 3 | 126 | 127) => Self::Missing,
+            Some(5) => Self::Denied,
+            Some(32 | 33) => Self::Busy,
+            Some(193) => Self::BadImage,
+            Some(577) => Self::SignaturePolicy,
+            Some(50 | 120) => Self::Unsupported,
+            Some(87) => Self::Invalid,
+            _ => Self::Other,
+        }
+    }
+    #[cfg(any(windows, test))]
+    fn nv(status: i32) -> Self {
+        match status {
+            0 => Self::Ok, 2 => Self::Invalid, 3 => Self::Unsupported,
+            4 => Self::Denied, 6 => Self::Missing, 9 => Self::DriverUnavailable,
+            15 => Self::DeviceLost, _ => Self::Other,
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Fault(Point, Note);
+impl Fault {
+    #[cfg(windows)]
+    fn io(point: Point, error: &std::io::Error) -> Self {
+        Self(point, Note::win(error.raw_os_error()))
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(super) enum Sample {
     #[default]
     Unavailable,
     Multiple,
+    Failed(Fault),
     One {
         gpu_percent: Option<u32>,
         used_total: Option<(u64, u64)>,
         temperature: Option<u32>,
+        queries: [Note; 3],
     },
 }
 
@@ -18,6 +66,7 @@ impl Sample {
             Self::Unavailable => {
                 "NVIDIA (NVML): загрузка GPU, VRAM и температура: UNAVAILABLE.".into()
             }
+            Self::Failed(Fault(point, reason)) => format!("NVIDIA (NVML): UNAVAILABLE [{point:?}/{reason:?}]."),
             Self::Multiple => {
                 "NVIDIA (NVML): UNAVAILABLE, обнаружено несколько устройств; карта не выбрана."
                     .into()
@@ -26,13 +75,17 @@ impl Sample {
                 gpu_percent,
                 used_total,
                 temperature,
+                queries,
             } => {
                 let util = super::game::opt(gpu_percent, |n| format!("{n}%"));
                 let mem = super::game::opt(used_total, |(used, total)| {
                     format!("{} из {}", super::game::mib(used), super::game::mib(total))
                 });
                 let temp = super::game::opt(temperature, |n| format!("{n} °C"));
-                format!("Устройство NVIDIA целиком (NVML): GPU {util}; VRAM занято / всего: {mem}; температура: {temp}.")
+                let why = if queries == [Note::Ok; 3] { String::new() } else {
+                    format!(" [GPU/VRAM/Temp: {:?}/{:?}/{:?}]", queries[0], queries[1], queries[2])
+                };
+                format!("Устройство NVIDIA целиком (NVML): GPU {util}; VRAM занято / всего: {mem}; температура: {temp}.{why}")
             }
         }
     }
@@ -44,6 +97,7 @@ struct Values {
     utilization: Option<u32>,
     memory: Option<(u64, u64, u64)>, // NVML v1 total, free, used (bytes)
     temperature: Option<u32>,
+    queries: [Note; 3],
 }
 #[cfg(any(windows, test))]
 fn read_single(count: Option<u32>, read: impl FnOnce() -> Option<Values>) -> Sample {
@@ -52,15 +106,19 @@ fn read_single(count: Option<u32>, read: impl FnOnce() -> Option<Values>) -> Sam
             let Some(v) = read() else {
                 return Sample::Unavailable;
             };
-            Sample::One {
-                gpu_percent: v.utilization.filter(|n| *n <= 100),
-                used_total: v.memory.and_then(|(total, free, used)| {
-                    (total > 0 && total != u64::MAX && free.checked_add(used) == Some(total))
-                        .then_some((used, total))
-                }),
-                // Broad plausibility guard, not a thermal alarm or a supported operating range.
-                temperature: v.temperature.filter(|n| *n <= 150),
+            let gpu_percent = v.utilization.filter(|n| *n <= 100);
+            let used_total = v.memory.and_then(|(total, free, used)| {
+                (total > 0 && total != u64::MAX && free.checked_add(used) == Some(total))
+                    .then_some((used, total))
+            });
+            let temperature = v.temperature.filter(|n| *n <= 150);
+            let mut queries = v.queries;
+            for (note, available) in queries.iter_mut().zip([
+                gpu_percent.is_some(), used_total.is_some(), temperature.is_some()
+            ]) {
+                if *note == Note::Ok && !available { *note = Note::Invalid; }
             }
+            Sample::One { gpu_percent, used_total, temperature, queries }
         }
         Some(n) if n > 1 => Sample::Multiple,
         _ => Sample::Unavailable,
@@ -69,7 +127,7 @@ fn read_single(count: Option<u32>, read: impl FnOnce() -> Option<Values>) -> Sam
 
 #[cfg(windows)]
 mod native {
-    use super::{read_single, Sample, Values};
+    use super::{read_single, Fault, Note, Point, Sample, Values};
     use std::{
         ffi::{c_void, OsString},
         fs::{self, OpenOptions},
@@ -184,13 +242,13 @@ mod native {
         image: Module,
         _pin: fs::File,
     }
-    fn open() -> Option<TrustedModule> {
-        let sys = super::super::windows::system_dir().ok()?;
-        if !sys.is_absolute() || !sys.file_name()?.to_str()?.eq_ignore_ascii_case("System32") {
-            return None;
+    fn open() -> Result<TrustedModule, Fault> {
+        let sys = super::super::windows::system_dir().map_err(|_| Fault(Point::SystemDirectory, Note::Other))?;
+        if !sys.is_absolute() || sys.file_name().and_then(|n| n.to_str()).is_none_or(|s| !s.eq_ignore_ascii_case("System32")) {
+            return Err(Fault(Point::SystemDirectory, Note::Invalid));
         }
         let path = sys.join("nvml.dll");
-        let exe = module_path(ptr::null_mut())?;
+        let exe = module_path(ptr::null_mut()).ok_or(Fault(Point::ApplicationPath, Note::Other))?;
         // Portable installs are not packaged apps. Refuse external manifests/.local markers
         // and any adjacent NVML rather than trusting application-directory redirection.
         let mut dot_local = exe.as_os_str().to_os_string();
@@ -199,13 +257,13 @@ mod native {
         manifest.push(".manifest");
         if !absent(Path::new(&dot_local))
             || !absent(Path::new(&manifest))
-            || !absent(&exe.parent()?.join("nvml.dll"))
+            || !absent(&exe.parent().ok_or(Fault(Point::ApplicationPath, Note::Invalid))?.join("nvml.dll"))
         {
-            return None;
+            return Err(Fault(Point::ApplicationRedirection, Note::Ambiguous));
         }
         for p in path.ancestors() {
-            if fs::symlink_metadata(p).ok()?.file_attributes() & 0x400 != 0 {
-                return None;
+            if fs::symlink_metadata(p).map_err(|e| Fault::io(Point::PathAttributes, &e))?.file_attributes() & 0x400 != 0 {
+                return Err(Fault(Point::PathAttributes, Note::Ambiguous));
             }
         }
         // Pin the unambiguous system file against replacement/write during this synchronous sample.
@@ -215,18 +273,18 @@ mod native {
             .share_mode(1)
             .custom_flags(0x0020_0000)
             .open(&path)
-            .ok()?;
-        let meta = pin.metadata().ok()?;
+            .map_err(|e| Fault::io(Point::FilePin, &e))?;
+        let meta = pin.metadata().map_err(|e| Fault::io(Point::FileType, &e))?;
         if !meta.is_file() || meta.file_attributes() & 0x400 != 0 {
-            return None;
+            return Err(Fault(Point::FileType, Note::Invalid));
         }
         let leaf = wide(Path::new("nvml.dll"));
         if redirected(&leaf) {
-            return None;
+            return Err(Fault(Point::ActivationRedirection, Note::Ambiguous));
         }
         // SAFETY: terminal NUL; borrowed result is only compared with null, never released or used.
         if !unsafe { GetModuleHandleW(leaf.as_ptr()) }.is_null() {
-            return None;
+            return Err(Fault(Point::PreloadedModule, Note::Ambiguous));
         }
         let name = wide(&path);
         // SAFETY: one fixed absolute path, System32-only loader search and OS load-time signature
@@ -239,22 +297,27 @@ mod native {
             )
         };
         if h.is_null() {
-            return None;
+            return Err(Fault::io(Point::SignedLoader, &io::Error::last_os_error()));
         }
         let module = Module(h);
         // Confirm that the actual module (not just the requested name) resolved to our pinned file.
-        if module_path(module.0)?.canonicalize().ok()? != path.canonicalize().ok()? {
-            return None;
+        let actual = module_path(module.0).ok_or(Fault(Point::LoadedPath, Note::Missing))?;
+        let canonical = |p: &Path| p.canonicalize().map_err(|e| Fault::io(Point::LoadedPath, &e));
+        if canonical(&actual)? != canonical(&path)? {
+            return Err(Fault(Point::LoadedPath, Note::Ambiguous));
         }
-        Some(TrustedModule {
+        Ok(TrustedModule {
             image: module,
             _pin: pin,
         })
     }
 
-    pub(super) fn read() -> Option<Sample> {
+    pub(super) fn read() -> Result<Sample, Fault> {
         static ACCESS: Mutex<()> = Mutex::new(());
-        let _guard = ACCESS.try_lock().ok()?;
+        let _guard = ACCESS.try_lock().map_err(|err| Fault(Point::Busy, match err {
+            std::sync::TryLockError::WouldBlock => Note::Busy,
+            std::sync::TryLockError::Poisoned(_) => Note::Other,
+        }))?;
         let trusted = open()?;
         let module = &trusted.image;
         macro_rules! sym {
@@ -267,17 +330,18 @@ mod native {
                 })
             }};
         }
-        let init = sym!("nvmlInit_v2", Init)?;
-        let shutdown = sym!("nvmlShutdown", Shutdown)?;
-        let count = sym!("nvmlDeviceGetCount_v2", Count)?;
-        let by_index = sym!("nvmlDeviceGetHandleByIndex_v2", ByIndex)?;
+        let init = sym!("nvmlInit_v2", Init).ok_or(Fault(Point::ExportInit, Note::Missing))?;
+        let shutdown = sym!("nvmlShutdown", Shutdown).ok_or(Fault(Point::ExportShutdown, Note::Missing))?;
+        let count = sym!("nvmlDeviceGetCount_v2", Count).ok_or(Fault(Point::ExportCount, Note::Missing))?;
+        let by_index = sym!("nvmlDeviceGetHandleByIndex_v2", ByIndex).ok_or(Fault(Point::ExportDevice, Note::Missing))?;
         let util = sym!("nvmlDeviceGetUtilizationRates", Util);
         let mem = sym!("nvmlDeviceGetMemoryInfo", Mem);
         // Read-only compatibility export (NVML GPU sensor 0); absence simply disables temperature.
         let temp = sym!("nvmlDeviceGetTemperature", Temp);
         // SAFETY: symbols from the pinned live module; init/shutdown require no arguments.
-        if unsafe { init() } != 0 {
-            return None;
+        let status = unsafe { init() };
+        if status != 0 {
+            return Err(Fault(Point::DriverInit, Note::nv(status)));
         }
         let _started = Started {
             shutdown,
@@ -286,28 +350,28 @@ mod native {
         let mut n = 0;
         // SAFETY: valid aligned output for exactly one u32, only consumed on NVML_SUCCESS.
         let status = unsafe { count(&mut n) };
-        Some(read_single((status == 0).then_some(n), || {
-            let mut dev = ptr::null_mut();
-            // SAFETY: read_single only admits count==1; index zero is the sole reported device.
-            if unsafe { by_index(0, &mut dev) } != 0 || dev.is_null() {
-                return None;
-            }
-            let mut u = UtilV1::default();
-            let mut m = MemV1::default();
-            let mut t = 0;
-            // SAFETY: valid same-session handle; exact repr(C) output structures/lifetimes,
-            // no retained pointers. Fixed GPU sensor enum=0; each result validated independently.
-            let utilization = util.and_then(|f| (unsafe { f(dev, &mut u) } == 0).then_some(u.gpu));
-            let memory = mem.and_then(|f| {
-                (unsafe { f(dev, &mut m) } == 0).then_some((m.total, m.free, m.used))
-            });
-            let temperature = temp.and_then(|f| (unsafe { f(dev, 0, &mut t) } == 0).then_some(t));
-            Some(Values {
-                utilization,
-                memory,
-                temperature,
-            })
-        }))
+        if status != 0 { return Err(Fault(Point::DeviceCount, Note::nv(status))); }
+        if n == 0 { return Err(Fault(Point::DeviceCount, Note::Missing)); }
+        if n != 1 { return Ok(Sample::Multiple); }
+        let mut dev = ptr::null_mut();
+        // SAFETY: exactly one reported device; output is an initialized handle slot for index 0.
+        let status = unsafe { by_index(0, &mut dev) };
+        if status != 0 { return Err(Fault(Point::DeviceHandle, Note::nv(status))); }
+        if dev.is_null() { return Err(Fault(Point::DeviceHandle, Note::Invalid)); }
+        let mut u = UtilV1::default();
+        let mut m = MemV1::default();
+        let mut t = 0;
+        // SAFETY: valid same-session handle; exact repr(C) output structures/lifetimes,
+        // no retained pointers. Fixed GPU sensor enum=0; each result validated independently.
+        let util = util.map_or(Note::Missing, |f| Note::nv(unsafe { f(dev, &mut u) }));
+        let mem = mem.map_or(Note::Missing, |f| Note::nv(unsafe { f(dev, &mut m) }));
+        let temp = temp.map_or(Note::Missing, |f| Note::nv(unsafe { f(dev, 0, &mut t) }));
+        Ok(read_single(Some(n), || Some(Values {
+            utilization: (util == Note::Ok).then_some(u.gpu),
+            memory: (mem == Note::Ok).then_some((m.total, m.free, m.used)),
+            temperature: (temp == Note::Ok).then_some(t),
+            queries: [util, mem, temp],
+        })))
     }
 
     #[cfg(test)]
@@ -323,12 +387,45 @@ mod native {
 
 #[cfg(windows)]
 pub(super) fn capture() -> Sample {
-    native::read().unwrap_or_default()
+    native::read().unwrap_or_else(Sample::Failed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn win32_and_nvml_reasons_are_closed_and_never_serialize_raw_provider_errors() {
+        for (code,want) in [
+            (None, Note::Other), (Some(2), Note::Missing), (Some(3), Note::Missing),
+            (Some(5), Note::Denied), (Some(32), Note::Busy), (Some(33), Note::Busy),
+            (Some(193), Note::BadImage), (Some(577), Note::SignaturePolicy),
+            (Some(50), Note::Unsupported), (Some(87), Note::Invalid), (Some(7654321), Note::Other)
+        ] {
+            assert_eq!(Note::win(code), want);
+        }
+        for (code,want) in [(0,Note::Ok),(2,Note::Invalid),(3,Note::Unsupported),
+                (4,Note::Denied),(6,Note::Missing),(9,Note::DriverUnavailable),
+                (15,Note::DeviceLost),(7654321,Note::Other)] {
+            assert_eq!(Note::nv(code),want);
+        }
+        let receipt = Sample::Failed(Fault(Point::SignedLoader, Note::win(Some(7654321)))).describe();
+        assert_eq!(receipt,"NVIDIA (NVML): UNAVAILABLE [SignedLoader/Other].");
+    }
+    #[test]
+    fn partial_queries_keep_independent_reasons_and_zero_measurements() {
+        let s = read_single(Some(1), || Some(Values {
+            utilization: Some(0), memory: None, temperature: Some(151),
+            queries: [Note::Ok,Note::Unsupported,Note::Ok],
+        })).describe();
+        assert!(s.contains("GPU 0%") && s.contains("VRAM занято / всего: UNAVAILABLE"));
+        assert!(s.contains("температура: UNAVAILABLE") && s.contains("[GPU/VRAM/Temp: Ok/Unsupported/Invalid]"));
+        let missing = read_single(Some(1), || Some(Values {
+            utilization: None, memory: None, temperature: None,
+            queries: [Note::Missing,Note::Denied,Note::DeviceLost],
+        })).describe();
+        assert!(missing.contains("[GPU/VRAM/Temp: Missing/Denied/DeviceLost]"));
+        assert!(!missing.contains("0%") && !missing.contains("0 °C"));
+    }
     #[test]
     fn ambiguous_giant_zero_or_failed_count_never_queries_a_device() {
         for n in [None, Some(0), Some(2), Some(u32::MAX)] {
@@ -346,6 +443,7 @@ mod tests {
                     utilization,
                     memory,
                     temperature,
+                    queries: [Note::Ok; 3],
                 })
             })
         };
@@ -390,6 +488,7 @@ mod tests {
             gpu_percent,
             used_total,
             temperature,
+            ..
         } = s
         {
             assert!(gpu_percent.is_none_or(|n| n <= 100));
