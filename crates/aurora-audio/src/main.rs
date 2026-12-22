@@ -8,6 +8,7 @@ use std::path::Path;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> Result<()> {
+    let _installed_lease = aurora_layout::hold_or_exit();
     let mut args = std::env::args().skip(1);
     let (mut dll, mut model, mut wav, mut device) = (None, None, None, None);
     let (mut mic, mut direct, mut once) = (false, false, false);

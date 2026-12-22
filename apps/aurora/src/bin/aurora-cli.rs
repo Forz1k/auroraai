@@ -45,6 +45,7 @@ fn game_console() -> Result<()> {
     Ok(())
 }
 fn main() -> Result<()> {
+    let _installed_lease = aurora_layout::hold_or_exit();
     if let Some(code) = aurora_vision::dispatch_worker() {
         std::process::exit(code)
     }

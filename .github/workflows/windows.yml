@@ -18,11 +18,29 @@ jobs:
       - name: Run actual local English and Russian OCR from extracted portable (synthetic files only)
         shell: pwsh
         run: ./scripts/qa-ocr-hosted.ps1 -AllowFixtureDownloads
+      - name: Build exact offline per-user setup with pinned official Inno compiler
+        shell: pwsh
+        env:
+          AURORA_HOSTED_INSTALL_QA: ${{ runner.environment }}
+        run: ./installer/build-hosted.ps1
+      - name: Test installer under a disposable standard user, not the runner administrator
+        shell: pwsh
+        env:
+          AURORA_HOSTED_INSTALL_QA: ${{ runner.environment }}
+        run: ./installer/qa-hosted.ps1
+      - name: Upload private setup and verified lifecycle receipts (not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-Private-Setup-V9.0-x64
+          path: dist/private-setup/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload verified portable QA candidate (not a release)
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-portable-V8.0-local-sdk
-          path: dist/Aurora-portable-V8.0-local-sdk.zip
+          name: Aurora-portable-V9.0-private-setup
+          path: dist/Aurora-portable-V9.0-private-setup.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
@@ -32,6 +50,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Verify SQLite and local-action privacy contracts on this exact formatted checkout
         run: python3 scripts/qa_actions_v6.py -v
+      - run: python3 installer/test_payload.py -v
       - run: cargo install cargo-audit --locked
       - run: cargo audit
   licenses:

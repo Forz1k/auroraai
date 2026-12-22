@@ -22,6 +22,7 @@ pub struct Profile {
 }
 
 pub fn home() -> io::Result<PathBuf> {
+    if let Some(dir) = aurora_layout::installed_profile()? {return Ok(dir.join("voice"));}
     Ok(PathBuf::from(
         std::env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("LOCALAPPDATA"))?,
     )

@@ -4,6 +4,7 @@ name="aurora"
 version="0.1.0"
 edition="2021"
 [dependencies]
+aurora-layout={path="../../crates/aurora-layout"}
 aurora-core={path="../../crates/aurora-core"}
 aurora-voice={path="../../crates/aurora-voice"}
 eframe={version="0.31",default-features=false,features=["default_fonts","glow"]}

@@ -53,6 +53,7 @@ fn export(dir: &Path, p: &Profile) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    let _installed_lease = aurora_layout::hold_or_exit();
     match std::env::args().nth(1).as_deref() {
         Some("--voice-a-preview") | Some("--voice-a-verify") => {
             let args: Vec<_> = std::env::args_os().skip(1).collect();
