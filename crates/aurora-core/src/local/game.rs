@@ -147,7 +147,11 @@ impl Active {
         let cpu = range(self.rows.iter().filter_map(|s| s.cpu), percent);
         let ram = range(self.rows.iter().filter_map(|s| s.ram.map(|r| r.0)), mib);
         let ws = range(self.rows.iter().filter_map(|s| s.own.map(|m| m.0)), mib);
-        let gpu = self.rows.back().map(|r|format!("Последний снимок, +{}: {}",secs(r.since),r.gpu.describe())).unwrap_or_else(||MISSING.into());
+        let gpu = self
+            .rows
+            .back()
+            .map(|r| format!("Последний снимок, +{}: {}", secs(r.since), r.gpu.describe()))
+            .unwrap_or_else(|| MISSING.into());
         format!("Длительность сессии: {}. Всего снимков: {}; в итог вошли последние {}.\nCPU Windows, среднее за каждый интервал, диапазон: {}\nЗанятая физическая RAM Windows: {}\nРабочий набор процесса Aurora: {}\n{gpu}\n{}\nЭто выборочные наблюдения, а не измерение FPS или нагрузки игры.",secs(now.saturating_duration_since(self.start)),self.count,self.rows.len(),cpu,ram,ws,LIMITS)
     }
 }
@@ -286,7 +290,10 @@ mod tests {
             .at(Source::Keyboard, "/game sample", t + MIN_GAP, source)
             .unwrap();
         assert!(
-            next.contains("50.00%") && next.contains("0.250 с") && next.contains(LIMITS) && next.contains("VRAM и температура: UNAVAILABLE")
+            next.contains("50.00%")
+                && next.contains("0.250 с")
+                && next.contains(LIMITS)
+                && next.contains("VRAM и температура: UNAVAILABLE")
         );
         assert!(s
             .at(Source::Keyboard, "/game summary", t + MIN_GAP, none)
@@ -342,17 +349,40 @@ mod tests {
     }
     #[test]
     fn device_fields_reach_the_report_and_summary_uses_only_the_latest_actual_read() {
-        let t=Instant::now();
-        let mut s=Session::default();
-        let start=s.at(Source::Keyboard,"/game start",t,||Readings{
-            gpu: gpu::Sample::One {gpu_percent:Some(67),used_total:Some((512<<20,3072<<20)),temperature:Some(55)},..fixed(1)
-        }).unwrap();
-        assert!(start.contains("Устройство NVIDIA целиком") && start.contains("GPU 67%") && start.contains("512 МиБ из 3072 МиБ") && start.contains("55 °C"));
-        let summary=s.at(Source::Keyboard,"/game summary",t,none).unwrap();
-        assert!(summary.contains("Последний снимок, +0.000 с") && summary.contains("GPU 67%") && summary.contains(LIMITS));
-        s.at(Source::Keyboard,"/game sample",t+MIN_GAP,||fixed(2)).unwrap();
-        let summary=s.at(Source::Keyboard,"/game stop",t+MIN_GAP,none).unwrap();
-        assert!(summary.contains("Последний снимок, +0.250 с") && summary.contains("VRAM и температура: UNAVAILABLE") && !summary.contains("67%"));
+        let t = Instant::now();
+        let mut s = Session::default();
+        let start = s
+            .at(Source::Keyboard, "/game start", t, || Readings {
+                gpu: gpu::Sample::One {
+                    gpu_percent: Some(67),
+                    used_total: Some((512 << 20, 3072 << 20)),
+                    temperature: Some(55),
+                },
+                ..fixed(1)
+            })
+            .unwrap();
+        assert!(
+            start.contains("Устройство NVIDIA целиком")
+                && start.contains("GPU 67%")
+                && start.contains("512 МиБ из 3072 МиБ")
+                && start.contains("55 °C")
+        );
+        let summary = s.at(Source::Keyboard, "/game summary", t, none).unwrap();
+        assert!(
+            summary.contains("Последний снимок, +0.000 с")
+                && summary.contains("GPU 67%")
+                && summary.contains(LIMITS)
+        );
+        s.at(Source::Keyboard, "/game sample", t + MIN_GAP, || fixed(2))
+            .unwrap();
+        let summary = s
+            .at(Source::Keyboard, "/game stop", t + MIN_GAP, none)
+            .unwrap();
+        assert!(
+            summary.contains("Последний снимок, +0.250 с")
+                && summary.contains("VRAM и температура: UNAVAILABLE")
+                && !summary.contains("67%")
+        );
     }
     #[test]
     fn bounded_report_uses_retained_rows_only_and_restart_resets_interval() {
