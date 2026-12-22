@@ -179,14 +179,46 @@ class Wiring(unittest.TestCase):
             self.assertNotIn(forbidden, routine)
 
     def test_packaged_candidate_and_archive_identity(self):
-        name = "Aurora-portable-V7.2-fixed-sse-check.zip"
+        name = "Aurora-portable-V8.0-local-sdk.zip"
         for path in ["README.md", ".github/workflows/windows.yml", "scripts/package.ps1", "scripts/qa-ocr-hosted.ps1"]:
             self.assertIn(name, (ROOT / path).read_text(encoding="utf-8"))
         package = (ROOT / "scripts/package.ps1").read_text(encoding="utf-8")
         self.assertIn("docs/ACTIONS_V6.md", package)
+        self.assertIn("docs/LOCAL_SDK_V8.md", package)
         self.assertIn("docs/SIWC_HTTP_RECEIPT.md", package)
         self.assertIn("docs/GAME_SESSION_V7.md", package)
-        self.assertIn("candidate='V7.2-fixed-sse-check'", package)
+        self.assertIn("candidate='V8.0-local-sdk'", package)
+
+
+class LocalSdk(unittest.TestCase):
+    def test_fixed_public_mutual_proof_vector_independent_of_rust(self):
+        import hmac
+        key = bytes.fromhex("00112233445566778899aabbccddeeff")
+        transcript = b"AURORA-LOCAL-SDK" + bytes((1,3,1)) + (51001).to_bytes(2,"big") + (51002).to_bytes(2,"big") + bytes([19])*16 + bytes([38])*16
+        expected = hmac.digest(key,transcript,"sha256").hex()
+        self.assertIn(expected,(CORE/"sdk/loopback/tests.rs").read_text(encoding="utf-8"))
+        self.assertNotEqual(expected,hmac.digest(key,transcript[:-1],"sha256").hex())
+
+    def test_foreground_only_closed_transport_and_dependencies(self):
+        base = CORE/"sdk/loopback"
+        src = {p.stem:p.read_text(encoding="utf-8").split("#[cfg(test)]",1)[0] for p in base.glob("*.rs") if p.stem!="tests"}
+        compact = "".join("".join(src.values()).split())
+        for marker in ["TcpListener::bind((LOCAL,0))","TcpStream::connect((LOCAL,port))",
+                       "Ipv4Addr::LOCALHOST","drop(listener)","hmac::verify(","HMAC_SHA256","ReadConsoleInputW(",
+                       "MAX_FRAME:usize=80","MAX_CALLS:u8=16","LEASE_TTL:Duration=Duration::from_secs(120)",
+                       "PAIR_TTL:Duration=Duration::from_secs(90)","Notice::Pending(reference)","t==reference"]:
+            self.assertIn(marker,compact)
+        for not_allowed in ["reqwest", "rusqlite", "std::fs", "std::process::Command", "GetCommandLine", "TcpListener::from_std", "0.0.0.0", "unsafe impl", "SetConsoleMode(", "crate::runtime", "sdk::dispatch", "aurora_intelligence::"]:
+            self.assertNotIn(not_allowed," ".join(src.values()))
+        self.assertLess(compact.index("state.accept(&frame"),compact.index("Aggregate::capture().await"))
+        for role in ["host","client"]:
+            bin_dir=ROOT/"apps/aurora/src/bin"
+            self.assertIn("loopback::console::"+role,(bin_dir/("aurora-sdk-"+role+".rs")).read_text())
+            for main in ["aurora-desktop.rs","aurora-cli.rs"]:
+                self.assertNotIn("loopback::console::",(bin_dir/main).read_text(encoding="utf-8"))
+        lock = (ROOT/"Cargo.lock").read_text()
+        self.assertEqual(lock.count('name = "ring"'),1)
+        self.assertEqual(lock.count('name = "zeroize"'),1)
 
 
 class GameWiring(unittest.TestCase):

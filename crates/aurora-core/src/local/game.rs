@@ -26,13 +26,8 @@ struct Readings {
 fn capture() -> Readings {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::System::Threading::GetActiveProcessorGroupCount;
-        // SAFETY: this read-only Win32 function takes no arguments or handles.
-        let single_group = unsafe { GetActiveProcessorGroupCount() } == 1;
         Readings {
-            cpu_ticks: single_group
-                .then(super::windows::snapshot)
-                .and_then(|r| r.ok()),
+            cpu_ticks: aggregate_cpu_ticks(),
             physical: crate::physical_memory()
                 .ok()
                 .map(|m| (m.ullAvailPhys, m.ullTotalPhys)),
@@ -45,8 +40,16 @@ fn capture() -> Readings {
         Readings::default()
     }
 }
+#[cfg(windows)]
+pub(crate) fn aggregate_cpu_ticks() -> Option<(u64, u64)> {
+    use windows_sys::Win32::System::Threading::GetActiveProcessorGroupCount;
+    // SAFETY: this read-only Win32 function takes no arguments or handles.
+    (unsafe { GetActiveProcessorGroupCount() } == 1)
+        .then(super::windows::snapshot).and_then(|r| r.ok())
+}
+
 /// Basis points, rounded to the nearest 1/100 percentage point. An invalid counter is not zero.
-fn cpu_between(before: Option<(u64, u64)>, after: Option<(u64, u64)>) -> Option<u16> {
+pub(crate) fn cpu_between(before: Option<(u64, u64)>, after: Option<(u64, u64)>) -> Option<u16> {
     let (a, t) = before?;
     let (b, u) = after?;
     let total = u.checked_sub(t)?;

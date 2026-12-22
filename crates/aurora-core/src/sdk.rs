@@ -1,4 +1,6 @@
 //! Typed requests only. A host must grant each capability individually.
+pub mod loopback;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
     NexoraStats,

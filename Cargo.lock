@@ -153,12 +153,14 @@ dependencies = [
  "aurora-intelligence",
  "aurora-project-memory",
  "reqwest",
+ "ring",
  "rusqlite",
  "serde_json",
  "tokio",
  "tokio-util",
  "uuid",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

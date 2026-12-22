@@ -14,10 +14,10 @@ try {
     $env:AURORA_HOME = "$temp/test-profile"
     $env:AURORA_MODEL = 'qwen2.5:1.5b'
     $env:AURORA_MODE = 'Balanced'
-    foreach ($bin in 'aurora-cli','aurora-desktop','aurora-listen','aurora-voice-studio') {
+    foreach ($bin in 'aurora-cli','aurora-desktop','aurora-listen','aurora-voice-studio','aurora-sdk-host','aurora-sdk-client') {
         Copy-Item -LiteralPath "$ReleaseDir/$bin.exe" -Destination $stage.FullName
     }
-    foreach ($path in 'scripts/install-speech.ps1','models/manifests/vosk-model-small-ru-0.22.json','docs/VOICE_A_V3.md','docs/INTELLIGENCE_V3.md','docs/ROADMAP_V3_V9.md','docs/VISION_V4.md','docs/ACTIONS_V6.md','docs/SIWC_HTTP_RECEIPT.md','docs/GAME_SESSION_V7.md') {
+    foreach ($path in 'scripts/install-speech.ps1','models/manifests/vosk-model-small-ru-0.22.json','docs/VOICE_A_V3.md','docs/INTELLIGENCE_V3.md','docs/ROADMAP_V3_V9.md','docs/VISION_V4.md','docs/ACTIONS_V6.md','docs/SIWC_HTTP_RECEIPT.md','docs/GAME_SESSION_V7.md','docs/LOCAL_SDK_V8.md') {
         $dest = Join-Path $stage.FullName $path
         New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
         Copy-Item -LiteralPath "$root/$path" -Destination $dest
@@ -55,7 +55,7 @@ start "" "%~dp0aurora-desktop.exe"
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source commit' }
     $tree = (git -C $root rev-parse 'HEAD^{tree}').Trim()
     if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify source tree' }
-    [ordered]@{candidate='V7.2-fixed-sse-check'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
+    [ordered]@{candidate='V8.0-local-sdk'; source_commit=$commit; source_tree=$tree; rustc=(rustc -Vv | Out-String).Trim(); cargo=(cargo -V | Out-String).Trim(); github_run_id=$env:GITHUB_RUN_ID; publisher_signature='not_signed'; physical_inference='NOT_RUN'} | ConvertTo-Json | Set-Content -LiteralPath "$($stage.FullName)/BUILD_PROVENANCE.json" -Encoding utf8
     $leaves = @(Get-ChildItem -LiteralPath $stage.FullName -Recurse -File | Sort-Object FullName)
     $leaves | ForEach-Object { $rel=$_.FullName.Substring($stage.FullName.Length + 1).Replace('\','/'); "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel" } | Set-Content -LiteralPath "$($stage.FullName)/SHA256SUMS.txt" -Encoding ascii
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -66,6 +66,11 @@ start "" "%~dp0aurora-desktop.exe"
         if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath "$temp/check/$rel").Hash) {
             throw "ZIP mismatch for $rel"
         }
+    }
+    # Redirected/programmatic input must not open either shipped foreground console.
+    foreach ($module in 'aurora-sdk-host','aurora-sdk-client') {
+        $message=('stop' | & "$temp/check/$module.exe" 2>&1 | Out-String)
+        if ($LASTEXITCODE -eq 0 -or $message -notmatch 'интерактивный терминал' -or $message -match 'Порт: [0-9]') {throw 'Packaged SDK redirected console did not fail closed'}
     }
     $cli = "$temp/check/aurora-cli.exe"
     $check = & $cli --check
@@ -145,7 +150,7 @@ start "" "%~dp0aurora-desktop.exe"
     if ($LASTEXITCODE -ne 0 -or $legacyLaunch -notmatch 'Ничего не запущено' -or $legacyLaunch -notmatch '/actions preview запусти блокнот') { throw 'Legacy shortcut bypassed review' }
     $utilitySpeech = 'запусти калькулятор CONFIRM' | & $cli --speech 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0 -or $utilitySpeech -notmatch 'Недоступно голосом') { throw 'Legacy utility speech gate failed' }
-    $zip = Join-Path $dist.FullName 'Aurora-portable-V7.2-fixed-sse-check.zip'
+    $zip = Join-Path $dist.FullName 'Aurora-portable-V8.0-local-sdk.zip'
     Copy-Item -LiteralPath "$temp/archive.zip" -Destination $zip -Force
     Get-FileHash -LiteralPath $zip -Algorithm SHA256
 } finally {
