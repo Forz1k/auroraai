@@ -196,7 +196,7 @@ fn parse(q: &str) -> Result<Option<Tool<'_>>> {
     }))
 }
 
-fn insert_timer(db: &Connection, seconds: i64, body: &str) -> Result<(i64,i64)> {
+fn insert_timer(db: &Connection, seconds: i64, body: &str) -> Result<(i64, i64)> {
     use rusqlite::OptionalExtension;
     let timer=db.query_row("INSERT INTO reminders(due,body) SELECT unixepoch()+?,? WHERE (SELECT count(*) FROM reminders)<64 RETURNING id,due",params![seconds,body],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     timer.ok_or_else(|| "Достигнут лимит таймеров".into())
@@ -225,7 +225,7 @@ async fn execute(db: &Connection, tool: Tool<'_>) -> Result<String> {
         Media(m) => windows::media(m),
         Minimize => windows::minimize().await,
         Timer(secs, body) => {
-            let (id,_) = insert_timer(db,secs,body)?;
+            let (id, _) = insert_timer(db, secs, body)?;
             Ok(format!("Таймер №{id} через {secs} с"))
         }
         Timers | Notes(_) => {

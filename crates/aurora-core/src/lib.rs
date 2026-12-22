@@ -114,9 +114,10 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
         q: &str,
         mut emit: impl FnMut(&str) -> bool,
     ) -> Result<()> {
-        if local::actions::is_command(q) || q.split_whitespace()
-            .next()
-            .is_some_and(|s| s.eq_ignore_ascii_case("/personality"))
+        if local::actions::is_command(q)
+            || q.split_whitespace()
+                .next()
+                .is_some_and(|s| s.eq_ignore_ascii_case("/personality"))
         {
             return self.ask(Source::Keyboard, q, emit);
         }
@@ -183,7 +184,10 @@ CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,stamp TEXT DEFAULT CURR
             return Err("Допустимо от 1 до 8192 байт".into());
         }
         if local::actions::is_command(q) {
-            return self.actions.command(&self.db, source, &q["/actions".len()..], emit).await;
+            return self
+                .actions
+                .command(&self.db, source, &q["/actions".len()..], emit)
+                .await;
         }
         if q.split_whitespace()
             .next()

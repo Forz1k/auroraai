@@ -31,7 +31,7 @@ const MINT: C = C::from_rgb(99, 232, 206);
 const BG: C = C::from_rgb(11, 17, 29);
 const CARD: C = C::from_rgb(22, 32, 49);
 const BLUE: C = C::from_rgb(143, 171, 255);
-#[path="desktop/action_editor.rs"]
+#[path = "desktop/action_editor.rs"]
 mod action_editor;
 struct Desktop {
     actions: action_editor::Editor,
@@ -218,8 +218,10 @@ impl Desktop {
             }
         }
         if self.active.is_some() && self.actions_job {
-            self.actions.output.push_str("\nОстановлено. Подтверждённые шаги проверь в журнале.");
-            self.actions.preview=None;
+            self.actions
+                .output
+                .push_str("\nОстановлено. Подтверждённые шаги проверь в журнале.");
+            self.actions.preview = None;
         }
         self.checks.cancel();
         self.active = None;
@@ -267,14 +269,15 @@ impl Desktop {
         let first = q.split_whitespace().next().unwrap_or("");
         self.actions_job = aurora_core::local::actions::is_command(&q);
         self.work_job = first.eq_ignore_ascii_case("/work");
-        self.settings_job = self.actions_job || self.work_job
+        self.settings_job = self.actions_job
+            || self.work_job
             || first.eq_ignore_ascii_case("/chatgpt")
             || first.eq_ignore_ascii_case("/ollama")
             || first.eq_ignore_ascii_case("/personality");
         if self.actions_job {
-            self.actions.open=true;
+            self.actions.open = true;
             self.actions.output.clear();
-            self.actions.preview=None;
+            self.actions.preview = None;
         } else if self.work_job {
             self.work_result.clear();
         } else if self.settings_job {
@@ -387,10 +390,14 @@ impl Desktop {
             };
             match ev {
                 Event::Actions(p) => {
-                    if let Some(v)=&p { ctx.request_repaint_after(v.valid_for()); }
-                    self.actions.preview=p;
+                    if let Some(v) = &p {
+                        ctx.request_repaint_after(v.valid_for());
+                    }
+                    self.actions.preview = p;
                 }
-                Event::Part(s) if self.actions_job => { self.actions.output.push_str(&s); }
+                Event::Part(s) if self.actions_job => {
+                    self.actions.output.push_str(&s);
+                }
                 Event::LocalModels(model, available) => {
                     self.checks.observe(Probe::Local, available.len());
                     self.model = model;

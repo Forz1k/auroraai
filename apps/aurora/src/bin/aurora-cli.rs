@@ -72,7 +72,9 @@ fn main() -> Result<()> {
     for line in io::stdin().lock().lines() {
         let q = line?;
         if aurora_core::local::actions::is_command(&q)
-            && source == Source::Keyboard && !io::stdin().is_terminal() {
+            && source == Source::Keyboard
+            && !io::stdin().is_terminal()
+        {
             eprintln!("Для планов открой интерактивный терминал: ввод из конвейера запрещён.");
             continue;
         }

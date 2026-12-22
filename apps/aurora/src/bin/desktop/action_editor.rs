@@ -14,13 +14,25 @@ pub(super) struct Editor {
 }
 impl Default for Editor {
     fn default() -> Self {
-        Self { open: false, preview: None, output: String::new(), draft: "дата; система".into() }
+        Self {
+            open: false,
+            preview: None,
+            output: String::new(),
+            draft: "дата; система".into(),
+        }
     }
 }
 impl Editor {
-    pub(super) fn show(&mut self, ui:&mut egui::Ui, busy:bool, action_active:bool) -> Option<Intent> {
-        if ui.button("Локальные действия…").clicked() { self.open=true; }
-        let mut chosen=None;
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        busy: bool,
+        action_active: bool,
+    ) -> Option<Intent> {
+        if ui.button("Локальные действия…").clicked() {
+            self.open = true;
+        }
+        let mut chosen = None;
         egui::Window::new("Локальные действия").open(&mut self.open).default_width(430.0).vscroll(true).show(ui.ctx(),|ui|{
             ui.label("Только на этом устройстве. План можно проверить до запуска. Модель и голос не могут его подтвердить.");
             if self.preview.as_ref().is_some_and(|p| p.valid_for().is_zero()) {

@@ -386,19 +386,44 @@ mod provider_entry_tests {
     }
     #[test]
     fn reviewed_actions_route_locally_even_with_disconnected_plan() {
-        let rt=Runtime::with(Ok(app()),Arc::new(||{}));
-        let mode=Mode::ChatGpt(crate::Choice{continue_cloud:false,registration:"invalid-fixture".into(),model:"fixture".into()});
-        let make="/actions preview дата; таймер на 5 минут";
-        assert!(rt.submit_routed(Source::Keyboard,make.into(),Profile::Offline,Mode::Local,true).is_err());
-        assert!(offline_answer(&rt,Source::Speech,make,mode.clone()).iter().any(|e|matches!(e,Event::Done(Err(_)))));
-        let events=offline_answer(&rt,Source::Keyboard,make,mode.clone());
-        assert!(!events.iter().any(|e|matches!(e,Event::PlanInfo(_))));
-        let p=events.iter().find_map(|e|if let Event::Actions(Some(v))=e {Some(v)} else {None}).unwrap();
-        let done=offline_answer(&rt,Source::Keyboard,&p.run_command(),mode.clone());
-        assert!(done.iter().any(|e|matches!(e,Event::Done(Ok(())))));
-        assert!(done.iter().any(|e|matches!(e,Event::Part(v) if v.contains("/cancel 1"))));
-        let replay=offline_answer(&rt,Source::Keyboard,&p.run_command(),mode);
-        assert!(replay.iter().any(|e|matches!(e,Event::Done(Err(_)))));
+        let rt = Runtime::with(Ok(app()), Arc::new(|| {}));
+        let mode = Mode::ChatGpt(crate::Choice {
+            continue_cloud: false,
+            registration: "invalid-fixture".into(),
+            model: "fixture".into(),
+        });
+        let make = "/actions preview дата; таймер на 5 минут";
+        assert!(rt
+            .submit_routed(
+                Source::Keyboard,
+                make.into(),
+                Profile::Offline,
+                Mode::Local,
+                true
+            )
+            .is_err());
+        assert!(offline_answer(&rt, Source::Speech, make, mode.clone())
+            .iter()
+            .any(|e| matches!(e, Event::Done(Err(_)))));
+        let events = offline_answer(&rt, Source::Keyboard, make, mode.clone());
+        assert!(!events.iter().any(|e| matches!(e, Event::PlanInfo(_))));
+        let p = events
+            .iter()
+            .find_map(|e| {
+                if let Event::Actions(Some(v)) = e {
+                    Some(v)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        let done = offline_answer(&rt, Source::Keyboard, &p.run_command(), mode.clone());
+        assert!(done.iter().any(|e| matches!(e, Event::Done(Ok(())))));
+        assert!(done
+            .iter()
+            .any(|e| matches!(e,Event::Part(v) if v.contains("/cancel 1"))));
+        let replay = offline_answer(&rt, Source::Keyboard, &p.run_command(), mode);
+        assert!(replay.iter().any(|e| matches!(e, Event::Done(Err(_)))));
     }
     #[test]
     fn unavailable_credential_store_does_not_break_local_core() {
