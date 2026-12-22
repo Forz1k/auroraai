@@ -1,0 +1,29 @@
+name: Aurora V3 portable delivery
+on:
+  push:
+    branches:
+      - qa/portable-v3-download
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Reassemble and verify the original QA archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          cat delivery/Aurora-portable-V3.zip.part01 delivery/Aurora-portable-V3.zip.part02 > output/Aurora-portable-V3.zip
+          test "$(stat -c %s output/Aurora-portable-V3.zip)" = 15831725
+          printf '%s  %s\n' b96115de3c1a89800bb40f8dafae6784d99109f17c12aed4621331a48cd7ade0 output/Aurora-portable-V3.zip | sha256sum -c -
+          unzip -tq output/Aurora-portable-V3.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-portable-V3
+          path: output/Aurora-portable-V3.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
