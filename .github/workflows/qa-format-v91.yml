@@ -1,0 +1,17 @@
+name: Format V9.1 exact source
+on:
+  push:
+    branches: ['qa/format-v91-ed57d955']
+permissions:
+  contents: read
+jobs:
+  formatter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup component add rustfmt
+      - run: cargo fmt --all
+      - run: cargo fmt --all -- --check
+      - run: git diff --check
+      - run: python3 scripts/qa_actions_v6.py -v && python3 installer/test_payload.py -v
+      - run: echo "FORMAT_PATCH_BASE64:$(git diff --binary | gzip -c | base64 -w0)"
