@@ -34,6 +34,13 @@ function Install([string]$extra=''){
     (Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /SP- $extra" -Wait -PassThru).ExitCode
 }
 function Hash([string]$p){(Get-FileHash -LiteralPath $p).Hash.ToLowerInvariant()}
+# SQLite keeps a writable handle while the CLI waits for input. This probe
+# reads only and permits that existing handle. All other hashes stay exclusive of writers.
+function Get-LiveDatabaseHash {
+    $stream=[IO.File]::Open("$profile\assistant.db",[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+    try { (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant() }
+    finally { $stream.Dispose() }
+}
 function Installed {
     $manifest="$root\INSTALLED_FILES.sha256"
     Check ((Hash $manifest) -eq $provenance.installed_manifest_sha256) 'Installed manifest does not match provenance'
@@ -77,9 +84,9 @@ $p=[Diagnostics.Process]::Start($start)
 try{
     $ready=$p.StandardError.ReadLineAsync()
     Check ($ready.Wait(12000) -and $ready.Result -and !$p.HasExited) 'Owned CLI never became ready'
-    $liveBefore=Hash "$profile\assistant.db"
+    $liveBefore=Get-LiveDatabaseHash
     $deny=Install
-    Check ($deny -ne 0 -and !$p.HasExited -and (Hash "$profile\assistant.db") -eq $liveBefore) 'Live update did not refuse or changed profile'
+    Check ($deny -ne 0 -and !$p.HasExited -and (Get-LiveDatabaseHash) -eq $liveBefore) 'Live update did not refuse or changed profile'
 }finally{
     $p.StandardInput.Close()
     if(!$p.WaitForExit(5000)){if(!$p.HasExited){$p.Kill();$p.WaitForExit()};throw 'Owned fixture needed force cleanup, NOT PASS'}
