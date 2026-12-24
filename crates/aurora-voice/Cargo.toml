@@ -14,3 +14,4 @@ windows = { version = "0.58", features = ["Media_SpeechSynthesis", "Foundation_C
 sha2="0.10"
 rusqlite={version="0.44",features=["bundled"]}
 serde_json="1"
+windows-sys={version="0.61",features=["Win32_System_JobObjects","Win32_System_Threading","Win32_Security","Win32_Foundation"]}

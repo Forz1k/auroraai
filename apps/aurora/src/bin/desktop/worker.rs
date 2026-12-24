@@ -130,8 +130,12 @@ pub fn mic(ctx: &eframe::egui::Context) -> io::Result<Worker> {
     }
     Worker::start(cmd, ctx.clone())
 }
-pub fn speaker(ctx: &eframe::egui::Context) -> io::Result<Worker> {
+pub fn speaker(ctx: &eframe::egui::Context, voice_a: Option<&str>) -> io::Result<Worker> {
     let mut cmd = program("aurora-voice-studio.exe")?;
-    cmd.arg("--service");
+    if let Some(digest) = voice_a {
+        cmd.arg("--prosody-service").arg(digest);
+    } else {
+        cmd.arg("--service");
+    }
     Worker::start(cmd, ctx.clone())
 }

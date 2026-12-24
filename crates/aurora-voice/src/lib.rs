@@ -169,7 +169,7 @@ pub fn bytes() -> usize {
     cache().bytes
 }
 
-pub fn render(p: &Profile, text: &str) -> io::Result<Arc<[u8]>> {
+fn validated_key(p: &Profile, text: &str) -> io::Result<Key> {
     let text = text.trim();
     if text.is_empty()
         || text.contains('\0')
@@ -181,19 +181,30 @@ pub fn render(p: &Profile, text: &str) -> io::Result<Arc<[u8]>> {
             "Проверьте текст (1–8000 байт), темп (-40..60) и тон (-30..30)",
         ));
     }
-    let key = (p.clone(), text.to_owned());
-    if let Some(data) = cache().get(&key) {
-        return Ok(data);
-    }
-    let (profile, input) = key.clone();
+    Ok((p.clone(), text.to_owned()))
+}
+fn uncached_key(key: Key) -> io::Result<Arc<[u8]>> {
+    let (profile, input) = key;
     let data: Arc<[u8]> = run(move || synth(profile, input))?.into();
-    if !data.starts_with(b"RIFF")
+    if data.len() <= 44
+        || !data.starts_with(b"RIFF")
         || data.get(8..12) != Some(b"WAVE")
-        || data.len() <= 44
         || u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize + 8 != data.len()
     {
         return Err(io::Error::other("Invalid WAV"));
     }
+    Ok(data)
+}
+// Baya route explicitly keeps no private text/audio in the legacy cache.
+pub(crate) fn render_uncached(p: &Profile, text: &str) -> io::Result<Arc<[u8]>> {
+    uncached_key(validated_key(p, text)?)
+}
+pub fn render(p: &Profile, text: &str) -> io::Result<Arc<[u8]>> {
+    let key = validated_key(p, text)?;
+    if let Some(data) = cache().get(&key) {
+        return Ok(data);
+    }
+    let data = uncached_key(key.clone())?;
     let limit = std::env::var("AURORA_CACHE_MIB")
         .ok()
         .and_then(|n| n.parse::<usize>().ok())
@@ -278,3 +289,5 @@ mod pronunciation;
 mod sentences;
 pub mod service;
 pub mod voice_a_preview;
+
+pub mod prosody;

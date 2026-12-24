@@ -17,7 +17,7 @@ try {
     foreach ($bin in 'aurora-cli','aurora-desktop','aurora-listen','aurora-voice-studio','aurora-sdk-host','aurora-sdk-client') {
         Copy-Item -LiteralPath "$ReleaseDir/$bin.exe" -Destination $stage.FullName
     }
-    foreach ($path in 'scripts/install-speech.ps1','models/manifests/vosk-model-small-ru-0.22.json','docs/VOICE_A_V3.md','docs/INTELLIGENCE_V3.md','docs/ROADMAP_V3_V9.md','docs/VISION_V4.md','docs/ACTIONS_V6.md','docs/SIWC_HTTP_RECEIPT.md','docs/GAME_SESSION_V7.md','docs/LOCAL_SDK_V8.md','docs/PRIVATE_INSTALL_V9.md') {
+    foreach ($path in 'scripts/install-speech.ps1','models/manifests/vosk-model-small-ru-0.22.json','docs/VOICE_A_V3.md','docs/VOICE_PROSODY_V1.md','docs/INTELLIGENCE_V3.md','docs/ROADMAP_V3_V9.md','docs/VISION_V4.md','docs/ACTIONS_V6.md','docs/SIWC_HTTP_RECEIPT.md','docs/GAME_SESSION_V7.md','docs/LOCAL_SDK_V8.md','docs/PRIVATE_INSTALL_V9.md') {
         $dest = Join-Path $stage.FullName $path
         New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
         Copy-Item -LiteralPath "$root/$path" -Destination $dest
