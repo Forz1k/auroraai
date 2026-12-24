@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' file:; img-src data:">
+<title>Аврора · Студия голоса</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1180px;padding:4vw 4vw 120px;background:#0a101d;color:#eef6ff;font:16px/1.5 "Segoe UI",sans-serif}header,section,footer,article div{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}b,summary{color:#74ecd0}header b{letter-spacing:.24em;font-size:13px}h1{font-size:clamp(34px,5vw,62px);font-weight:550;letter-spacing:-.04em;margin:28px 0 0}p,small,details{color:#a7bacd}p{margin-top:5px}button,select{font:inherit;border:1px solid #405068;border-radius:10px;padding:8px 14px;background:#19263c;color:#eef6ff;cursor:pointer}button:hover,select:hover{border-color:#74ecd0}button[aria-pressed=true],button.primary{color:#072222;background:#74ecd0;border-color:transparent}blockquote{font-size:clamp(18px,2.4vw,25px);margin:18px 0 24px;padding-left:18px;border-left:3px solid #74ecd0}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:14px}article{border:1px solid #253651;border-radius:18px;padding:18px;background:linear-gradient(125deg,#142137,#101827)}article.current{border-color:#74ecd0}strong{font-size:23px;margin-right:auto}article div+div{margin-top:16px}article select{padding:7px}article button{padding:8px 12px}summary{cursor:pointer;margin-top:12px}details{font-size:14px}footer{position:fixed;bottom:0;left:0;right:0;padding:14px 5%;justify-content:center;background:#101827f8;border-top:1px solid #35445c}audio{width:min(510px,95vw);height:40px}select{max-width:100%}#msg{color:#ffc991}input{accent-color:#74ecd0}
+</style>
+<header><b>AURORA / ГОЛОС 02</b><button id="save">Скачать оценки ↓</button></header>
+<h1>Как звучит Аврора?</h1>
+<p>Выберите фразу и сравните голоса по очереди. Сердце добавляет голос в избранное. Оценки относятся к голосу в целом.</p>
+<section><select id="phrase" aria-label="Контрольная фраза"></select><button id="next">Следующая →</button><label><input id="filter" type="checkbox"> Только избранные</label></section>
+<blockquote id="line"></blockquote>
+<main id="deck"></main>
+<p id="msg" role="status"></p>
+<small>Оценки хранятся в этом браузере, если разрешено локальное хранилище. Сохраните файл до закрытия страницы. Выбор в студии не меняет голос приложения.</small>
+<footer><span id="playing">Выберите голос</span><audio controls id="player"></audio></footer>
+<script>
+const data=/*DATA*/null, $=id=>document.getElementById(id);
+const player=$('player'), phrase=$('phrase'), key='aurora.voice.v2'
+let votes={},active=''
+try{votes=JSON.parse(localStorage.getItem(key))||{}}catch{}
+function persist(){try{localStorage.setItem(key,JSON.stringify(votes))}catch{$('msg').textContent='Локальное сохранение отключено. Скачайте оценки перед закрытием.'}}
+const labels=['Приветствие','Планы на день','Игра','Проверка','VOLLEY26','Пауза','Отдых','Устройство буфера','Разговор','Русский и английский','Числа и даты']
+labels.forEach((v,i)=>phrase.add(new Option(String(i+1).padStart(2,'0')+'  ·  '+v,i)))
+function render(){
+  const deck=$('deck');deck.replaceChildren()
+  $('line').textContent=data.texts[+phrase.value]
+  for(const meta of data.voices){
+    const id=meta.id
+    const vote=votes[id]??={liked:false,score:0}
+    if($('filter').checked&&!vote.liked)continue
+    let card=document.createElement('article')
+    card.innerHTML='<div><strong></strong><button class="like" aria-label="Избранное">♥</button></div><div><button class="primary">▶ Слушать</button><select aria-label="Оценка"><option value="0">Оценить</option></select></div><details><summary>Параметры</summary></details>'
+    card.id='voice-'+id
+    card.classList.toggle('current',active===id)
+    const find=s=>card.querySelector(s)
+    find('strong').textContent='Голос '+id
+    find('details').append(meta.info)
+    for(let i=1;i<=5;i++)find('select').add(new Option(i+' из 5',i))
+    find('select').value=vote.score
+    find('select').onchange=e=>{vote.score=+e.target.value;persist()}
+    find('.like').setAttribute('aria-pressed',String(vote.liked))
+    find('.like').onclick=()=>{vote.liked=!vote.liked;persist();render()}
+    find('.primary').onclick=()=>{
+      document.querySelectorAll('article').forEach(el=>el.classList.toggle('current',el===card))
+      active=id
+      const num=String(+phrase.value+1).padStart(2,'0')
+      player.src='samples/'+id+'/'+num+'.wav'
+      $('playing').textContent='Голос '+id+' · фраза '+num
+      player.play().catch(e=>{if(e.name!=='AbortError')$('msg').textContent='Распакуйте архив полностью и откройте index.html заново.'})
+    }
+    deck.append(card)
+  }
+  if(!deck.childElementCount)deck.textContent='Избранных пока нет. Снимите фильтр и отметьте понравившиеся голоса.'
+}
+phrase.onchange=()=>{player.pause();player.removeAttribute('src');player.load();active='';$('playing').textContent='Выберите голос';render()}
+$('next').onclick=()=>{phrase.selectedIndex=(phrase.selectedIndex+1)%labels.length;phrase.onchange()}
+$('filter').onchange=render
+$('save').onclick=()=>{
+  const link=document.createElement('a')
+  link.download='aurora-votes-v2.json'
+  link.href=URL.createObjectURL(new Blob([JSON.stringify({version:2,votes,voices:data.voices},null,2)],{type:'application/json'}))
+  link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000)
+}
+render()
+</script></html>

@@ -1,0 +1,14 @@
+[licenses]
+allow = [
+  "MIT", "Apache-2.0", "Unicode-3.0", "Zlib", "BSD-2-Clause", "BSD-3-Clause",
+  "ISC", "0BSD", "BSL-1.0", "OFL-1.1", "Ubuntu-font-1.0",
+]
+
+# First-party crates marked publish=false carry no public license decision yet.
+# Only the Mozilla certificate-root *data* crate in the TLS path.
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
+[licenses.private]
+ignore = true
