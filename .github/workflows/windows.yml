@@ -53,8 +53,11 @@ jobs:
       - name: Verify SQLite and local-action privacy contracts on this exact formatted checkout
         run: python3 scripts/qa_actions_v6.py -v
       - run: python3 installer/test_payload.py -v
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
       - name: Verify experimental Voice A protocol with inert TTS fixtures (no private audio)
-        run: python3.12 -B scripts/test_voice_prosody_worker.py
+        run: python -B scripts/test_voice_prosody_worker.py
       - run: cargo install cargo-audit --locked
       - run: cargo audit
   licenses:
