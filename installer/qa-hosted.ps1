@@ -12,7 +12,7 @@ $alphabet='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 for($i=0;$i -lt 44;$i++){$pw.AppendChar($alphabet[[Security.Cryptography.RandomNumberGenerator]::GetInt32($alphabet.Length)])}
 $pw.MakeReadOnly();$testUser=$null;$child=$null
 try {
-    $testUser=New-LocalUser -Name $name -Password $pw -Description 'Disposable private installer QA; removed after this job' -AccountExpires (Get-Date).AddHours(1)
+    $testUser=New-LocalUser -Name $name -Password $pw -Description 'Disposable Aurora installer QA' -AccountExpires (Get-Date).AddHours(1)
     $sid=$testUser.SID.Value
     $users=Get-LocalGroup -SID 'S-1-5-32-545'
     if(!(Get-LocalGroupMember $users.Name|Where-Object {$_.SID.Value -eq $sid})){Add-LocalGroupMember -Group $users.Name -Member $testUser}
