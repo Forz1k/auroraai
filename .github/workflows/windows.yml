@@ -31,7 +31,7 @@ jobs:
       - name: Upload private setup and verified lifecycle receipts (not a release)
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-Private-Setup-V9.0-x64
+          name: Aurora-Private-Setup-V9.1-x64
           path: dist/private-setup/
           compression-level: 0
           if-no-files-found: error
@@ -39,8 +39,8 @@ jobs:
       - name: Upload verified portable QA candidate (not a release)
         uses: actions/upload-artifact@v4
         with:
-          name: Aurora-portable-V9.0-private-setup
-          path: dist/Aurora-portable-V9.0-private-setup.zip
+          name: Aurora-portable-V9.1-nvml-receipt
+          path: dist/Aurora-portable-V9.1-nvml-receipt.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 7

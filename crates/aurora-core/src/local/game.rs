@@ -361,6 +361,7 @@ mod tests {
                     gpu_percent: Some(67),
                     used_total: Some((512 << 20, 3072 << 20)),
                     temperature: Some(55),
+                    queries: [gpu::Note::Ok; 3],
                 },
                 ..fixed(1)
             })

@@ -10,7 +10,7 @@ $tmp=Join-Path $env:RUNNER_TEMP ("aurora-private-builder-"+[Guid]::NewGuid().ToS
 $null=New-Item -ItemType Directory -Path $tmp
 $source=(git -C $root rev-parse HEAD).Trim()
 $tree=(git -C $root rev-parse 'HEAD^{tree}').Trim()
-$portable="$dist/Aurora-portable-V9.0-private-setup.zip"
+$portable="$dist/Aurora-portable-V9.1-nvml-receipt.zip"
 $payload="$tmp/payload"
 python "$PSScriptRoot/payload.py" $portable "$dist/portable-receipt.json" $source $tree $payload "$out/PAYLOAD_DERIVATION.json"
 if($LASTEXITCODE){throw 'Unsafe or inconsistent portable source'}
@@ -46,10 +46,10 @@ $compileLog=Join-Path $tmp 'compiler-output.log'
 if($LASTEXITCODE){throw 'ISCC rejected offline candidate'}
 $engineVersion=python "$PSScriptRoot/compiler_receipt.py" $compileLog
 if($LASTEXITCODE -ne 0 -or $engineVersion -cne '6.7.1'){throw 'Missing, unexpected or ambiguous compiler engine version'}
-$exe=Join-Path $out 'Aurora-Private-Setup-V9.0-x64.exe'
+$exe=Join-Path $out 'Aurora-Private-Setup-V9.1-x64.exe'
 if(!(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'No compiled setup EXE'}
 [ordered]@{
-    candidate='V9.0-private-setup';source_commit=$source;source_tree=$tree;portable_sha256=$derived.portable_sha256;
+    candidate='V9.1-nvml-receipt';source_commit=$source;source_tree=$tree;portable_sha256=$derived.portable_sha256;
     installed_manifest_sha256=$derived.installed_manifest_sha256;
     setup_sha256=(Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant();setup_bytes=(Get-Item -LiteralPath $exe).Length;
     compiler_version=$engineVersion;compiler_version_source='actual_compile_ISDllGetVersion_banner';

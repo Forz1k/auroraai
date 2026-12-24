@@ -179,7 +179,7 @@ class Wiring(unittest.TestCase):
             self.assertNotIn(forbidden, routine)
 
     def test_packaged_candidate_and_archive_identity(self):
-        name = "Aurora-portable-V9.0-private-setup.zip"
+        name = "Aurora-portable-V9.1-nvml-receipt.zip"
         for path in ["README.md", ".github/workflows/windows.yml", "scripts/package.ps1", "scripts/qa-ocr-hosted.ps1"]:
             self.assertIn(name, (ROOT / path).read_text(encoding="utf-8"))
         package = (ROOT / "scripts/package.ps1").read_text(encoding="utf-8")
@@ -187,7 +187,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("docs/LOCAL_SDK_V8.md", package)
         self.assertIn("docs/SIWC_HTTP_RECEIPT.md", package)
         self.assertIn("docs/GAME_SESSION_V7.md", package)
-        self.assertIn("candidate='V9.0-private-setup'", package)
+        self.assertIn("candidate='V9.1-nvml-receipt'", package)
 
 
 class LocalSdk(unittest.TestCase):
@@ -248,6 +248,23 @@ class GameWiring(unittest.TestCase):
         self.assertLess(compact.index("ifredirected(&leaf)"), compact.index("LoadLibraryExW("))
         for forbidden in ("reqwest", "rusqlite", "std::process", "tokio::", "spawn(", "var_os(", "set_var(", "OpenProcess(", "GetWindowText", "nvidia-smi", "SetDllDirectory", "LoadLibraryW("):
             self.assertNotIn(forbidden, gpu)
+
+    def test_nvml_refusals_are_closed_and_keep_all_loader_gates(self):
+        gpu = (CORE / "local/gpu.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        compact = "".join(gpu.split())
+        ordered = ("Point::ApplicationRedirection", "Point::PathAttributes", "Point::FilePin",
+                   "Point::FileType", "Point::ActivationRedirection", "Point::PreloadedModule",
+                   "LoadLibraryExW(", "Point::SignedLoader", "Point::LoadedPath")
+        positions = [compact.index(x) for x in ordered]
+        self.assertEqual(positions, sorted(positions))
+        for point in ("ExportInit","ExportShutdown","ExportCount","ExportDevice","DriverInit","DeviceCount","DeviceHandle"):
+            self.assertIn("Point::"+point, compact)
+        self.assertIn("structFault(Point,Note);", compact)
+        for marker in ("env::", "nvmlErrorString", "GetCommandLine", ".to_string_lossy()", "GetWindowText"):
+            self.assertNotIn(marker, gpu)
+        fields = compact[compact.index("letutil=util.map_or"):compact.index("queries:[util,mem,temp")]
+        self.assertEqual(fields.count(".map_or(Note::Missing,"), 3)
+        self.assertEqual(fields.count(".then_some("), 3)
 
     def test_device_provider_only_at_explicit_framework_capture(self):
         game = (CORE / "local/game.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]

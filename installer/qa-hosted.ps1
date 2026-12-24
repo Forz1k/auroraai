@@ -24,7 +24,7 @@ try {
     if($LASTEXITCODE){throw 'Cannot restrict staging'}
     $null=New-Item -ItemType Directory -Path "$stage/results"
     & $acl "$stage/results" '/grant:r' ("*"+$sid+':(OI)(CI)(M)')|Out-Null;if($LASTEXITCODE){throw 'Cannot grant receipt access'}
-    Copy-Item -LiteralPath "$out/Aurora-Private-Setup-V9.0-x64.exe","$out/INSTALLER_PROVENANCE.json","$PSScriptRoot/qa-standard-user.ps1" -Destination $stage
+    Copy-Item -LiteralPath "$out/Aurora-Private-Setup-V9.1-x64.exe","$out/INSTALLER_PROVENANCE.json","$PSScriptRoot/qa-standard-user.ps1" -Destination $stage
     $cred=[Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$name",$pw)
     $ps=Join-Path $PSHOME 'pwsh.exe'
     $child=Start-Process -FilePath $ps -Credential $cred -LoadUserProfile -WorkingDirectory $stage -ArgumentList "-NoLogo -NoProfile -File ""$stage/qa-standard-user.ps1"" -ExpectedSid $sid" -PassThru -RedirectStandardOutput "$stage/child.stdout" -RedirectStandardError "$stage/child.stderr"
