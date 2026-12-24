@@ -1,0 +1,65 @@
+name: Workspace offline cross-build tools (no private app sources)
+on:
+  push:
+    branches: [qa/workspace-integration-toolchain]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  toolchain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Fetch official compiler and locked public dependencies
+        shell: bash
+        run: |
+          set -euxo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-gnu
+          export RUSTUP_TOOLCHAIN=1.100.1
+          export CARGO_HOME="$RUNNER_TEMP/aurora-cargo"
+          cargo fetch --locked --target x86_64-pc-windows-gnu
+          cargo fetch --locked --target x86_64-unknown-linux-gnu
+          rustc -Vv
+          cargo -V
+          mkdir -p kit
+          tar -C "$(rustc --print sysroot)" -czf kit/rust-1.100.1.tar.gz bin lib
+          tar -C "$CARGO_HOME" -czf kit/cargo-public-registry.tar.gz registry/index registry/cache
+          sha256sum kit/*.tar.gz > kit/SHA256SUMS.txt
+      - name: Prepare official MinGW cross compiler and PNG/Zlib development libraries
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix
+          mkdir -p "$RUNNER_TEMP/mingw-kit" "$RUNNER_TEMP/mingw-debs"
+          cd "$RUNNER_TEMP/mingw-debs"
+          apt-get download gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix-runtime gcc-mingw-w64-base mingw-w64-x86-64-dev mingw-w64-common binutils-mingw-w64-x86-64
+          for p in *.deb; do dpkg-deb -x "$p" "$RUNNER_TEMP/mingw-kit"; done
+          cd "$GITHUB_WORKSPACE"
+          curl -fL --retry 2 https://zlib.net/fossils/zlib-1.3.1.tar.gz -o "$RUNNER_TEMP/zlib.tar.gz"
+          echo "38ef96b8dfe510d42707d9c781dfdfe5c4ba3e1318fd0a5b06cf08a83ec72c2e  $RUNNER_TEMP/zlib.tar.gz" > "$RUNNER_TEMP/zlib.sha"
+          # Record actual digests and package versions, use upstream sources without executing installation scripts.
+          sha256sum "$RUNNER_TEMP/zlib.tar.gz"
+          curl -fL --retry 2 https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.47.tar.gz -o "$RUNNER_TEMP/png.tar.gz"
+          sha256sum "$RUNNER_TEMP/png.tar.gz"
+          tar -xzf "$RUNNER_TEMP/zlib.tar.gz" -C "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/png.tar.gz" -C "$RUNNER_TEMP"
+          prefix="$RUNNER_TEMP/mingw-kit/png-prefix"
+          cmake -S "$RUNNER_TEMP/zlib-1.3.1" -B "$RUNNER_TEMP/zbuild" -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_BUILD_TYPE=Release -DZLIB_BUILD_EXAMPLES=OFF
+          cmake --build "$RUNNER_TEMP/zbuild" --config Release -j2
+          cmake --install "$RUNNER_TEMP/zbuild"
+          cmake -S "$RUNNER_TEMP/libpng-1.6.47" -B "$RUNNER_TEMP/pbuild" -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_BUILD_TYPE=Release -DPNG_SHARED=OFF -DPNG_STATIC=ON -DPNG_TESTS=OFF -DZLIB_LIBRARY="$prefix/lib/libz.a" -DZLIB_INCLUDE_DIR="$prefix/include"
+          cmake --build "$RUNNER_TEMP/pbuild" --config Release -j2
+          cmake --install "$RUNNER_TEMP/pbuild"
+          dpkg-query -W '*mingw*' > kit/mingw-packages.txt
+          tar -C "$RUNNER_TEMP/mingw-kit" -czf kit/mingw-png.tar.gz .
+          sha256sum kit/*.tar.gz > kit/SHA256SUMS.txt
+      - name: Upload compiler tools only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-offline-build-tools
+          path: kit/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
