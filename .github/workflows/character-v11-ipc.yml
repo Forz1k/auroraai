@@ -1,0 +1,27 @@
+name: Character V11 Windows IPC gate (partial, not release)
+on:
+  push:
+    branches: [qa/character-v11-windows-ipc]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compile actual V11 Rust host reply adapter
+        shell: pwsh
+        run: |
+          rustc --version
+          rustc --edition 2021 --test character/v11/ipc_harness.rs -o character-ipc-test.exe
+          if ($LASTEXITCODE) { throw 'Rust IPC compilation failed' }
+          .\character-ipc-test.exe --nocapture
+          if ($LASTEXITCODE) { throw 'Rust IPC regression failed' }
+      - name: Upload IPC QA-only artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: character-v11-windows-ipc-test-only
+          path: character-ipc-test.exe
+          if-no-files-found: error
+          retention-days: 7
