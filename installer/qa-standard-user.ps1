@@ -4,10 +4,19 @@ function Check($ok,[string]$msg){if(!$ok){throw $msg}}
 $id=[Security.Principal.WindowsIdentity]::GetCurrent()
 $principal=[Security.Principal.WindowsPrincipal]::new($id)
 Check ($id.User.Value -ceq $ExpectedSid -and $id.Name -match '\\aq9[a-f0-9]{10}$' -and !$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'Expected disposable standard user, not operator account'
-$homePath=[Environment]::GetFolderPath('LocalApplicationData')
-$profilePath=[Environment]::GetFolderPath('UserProfile')
-Check ($homePath.StartsWith($profilePath+'\',[StringComparison]::OrdinalIgnoreCase) -and $profilePath.EndsWith(($id.Name -split '\\')[-1],[StringComparison]::OrdinalIgnoreCase)) 'Wrong Windows profile'
-$env:USERPROFILE=$profilePath;$env:LOCALAPPDATA=$homePath;$env:APPDATA=[Environment]::GetFolderPath('ApplicationData')
+# A credentialed child can inherit the runner's environment even after LoadUserProfile.
+# Resolve the disposable SID independently and verify the shell folders before any writes.
+$key="HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$ExpectedSid"
+$profilePath=[IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables((Get-ItemPropertyValue -LiteralPath $key -Name ProfileImagePath)))
+Check ([IO.Path]::GetFileName($profilePath) -ieq ($id.Name -split '\\')[-1]) 'Unexpected SID profile directory'
+Check ((Test-Path -LiteralPath $profilePath -PathType Container) -and !((Get-Item -LiteralPath $profilePath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Missing or redirected test profile'
+$env:USERPROFILE=$profilePath
+$homePath=Join-Path $profilePath 'AppData\Local'
+$env:LOCALAPPDATA=$homePath
+$env:APPDATA=Join-Path $profilePath 'AppData\Roaming'
+Check ([Environment]::GetFolderPath('LocalApplicationData') -ieq $homePath) 'Wrong local application folder'
+Check ([Environment]::GetFolderPath('ApplicationData') -ieq $env:APPDATA) 'Wrong roaming application folder'
+Check ([Environment]::GetFolderPath('Programs').StartsWith($env:APPDATA+'\',[StringComparison]::OrdinalIgnoreCase)) 'Wrong Start menu folder'
 $env:TEMP=Join-Path $homePath 'Temp\AuroraPrivateHostedQA';$env:TMP=$env:TEMP
 $null=New-Item -ItemType Directory -Force -Path $env:TEMP
 $root=Join-Path $homePath 'Programs\AuroraAI.Private'
