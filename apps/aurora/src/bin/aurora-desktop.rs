@@ -57,6 +57,9 @@ struct Desktop {
     mic: Option<Worker>,
     speaker: Option<Worker>,
     voice: bool,
+    voice_a: bool,
+    voice_a_offer: Option<aurora_voice::prosody::Offer>,
+    voice_backend: String,
     listen: bool,
     ptt: bool,
     audio: Audio,
@@ -121,6 +124,9 @@ impl Desktop {
             mic: None,
             speaker: None,
             voice: false,
+            voice_a: false,
+            voice_a_offer: aurora_voice::prosody::offer().ok(),
+            voice_backend: "Системный WinRT".into(),
             listen: false,
             ptt: false,
             audio: Audio::default(),
@@ -400,9 +406,37 @@ impl Desktop {
                     break;
                 }
             };
-            self.playing = self.playing.saturating_sub(1);
-            if line != "DONE" {
-                self.error = "Сбой озвучивания".into()
+            let informational = line.starts_with("STATUS_");
+            if !informational {
+                self.playing = self.playing.saturating_sub(1);
+            }
+            match line
+                .trim_start_matches("STATUS_")
+                .trim_start_matches("DONE_")
+            {
+                "DONE" => self.voice_backend = "Системный WinRT".into(),
+                "BAYA_AUTO" => {
+                    self.voice_backend = "Voice A · автоматическая просодия (эксперимент)".into()
+                }
+                "BAYA_RATE_ONLY" => {
+                    self.voice_backend =
+                        "Voice A · только темп: локальная просодия недоступна".into()
+                }
+                "BAYA_UNALIGNED" => {
+                    self.voice_backend = "Voice A · только темп: акценты не выровнены".into()
+                }
+                "WINRT_SETUP" => {
+                    self.voice_backend =
+                        "WinRT · Voice A недоступен: регистрация или локальная модель/runtime"
+                            .into()
+                }
+                "WINRT_TIMEOUT" => {
+                    self.voice_backend = "WinRT · Voice A: истекло время ожидания".into()
+                }
+                "WINRT_WORKER" => {
+                    self.voice_backend = "WinRT · Voice A: сбой worker или ответа".into()
+                }
+                _ => self.error = "Сбой озвучивания".into(),
             }
         }
         while self.queue.len() < 4 {
@@ -514,7 +548,12 @@ impl Desktop {
             }
             if !self.paused || self.echo_pause_ack {
                 if self.speaker.is_none() {
-                    match worker::speaker(ctx) {
+                    let digest = if self.voice_a {
+                        self.voice_a_offer.as_ref().map(|o| o.digest.as_str())
+                    } else {
+                        None
+                    };
+                    match worker::speaker(ctx, digest) {
                         Ok(p) => self.speaker = Some(p),
                         Err(e) => {
                             self.error = e.to_string();
@@ -880,6 +919,7 @@ impl eframe::App for Desktop {
                         self.split = Sentences::default();
                         self.resume()
                     }
+                    ui.weak(self.voice_backend.as_str());
                     if self.prefs.style == Style::Quiet {
                         ui.weak("Тихий профиль: микрофон, F8 и озвучивание выключены.");
                     } else {
@@ -929,6 +969,25 @@ impl eframe::App for Desktop {
                     if ui.button("Открыть Voice Studio").clicked() {
                         self.voice_studio();
                     }
+                    ui.collapsing("Voice A · частный эксперимент", |ui| {
+                        if let Some(o)=&self.voice_a_offer { ui.weak(o.label.as_str()); }
+                        else { ui.weak("Сначала зарегистрируй локальные Python и веса Baya через Voice Studio CLI."); }
+                        if ui.add_enabled(!self.busy(),egui::Button::new("Проверить регистрацию")).clicked(){
+                            self.speaker=None;
+                            self.voice_a=false;
+                            self.voice_a_offer=aurora_voice::prosody::offer().ok();
+                            self.voice_backend="Системный WinRT".into();
+                        }
+                        if ui.add_enabled(!self.busy()&&self.voice_a_offer.is_some(),egui::Checkbox::new(&mut self.voice_a,"Использовать Voice A в этой сессии")).changed(){
+                            self.speaker=None;
+                            self.voice_backend=if self.voice_a {"Voice A выбран · ещё не проверен".into()} else {"Системный WinRT".into()};
+                        }
+                        if ui.add_enabled(!self.busy()&&self.voice_a&&self.voice&&self.prefs.style!=Style::Quiet&&!self.onboarding,
+                            egui::Button::new("Послушать контрольную фразу")).clicked(){
+                            self.queue.push_back("Слушай, не спеши. Остальное может подождать.".into());
+                        }
+                        ui.weak("Без загрузок и автозапуска. Первая речь проверяет весь локальный runtime; это может занять время. Кнопка «Озвучивать» обязательна; при сбое будет явно показан WinRT.");
+                    });
                     if ui.button("Очистить экран").clicked() {
                         self.stop();
                         self.request_failed = false;

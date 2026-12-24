@@ -71,6 +71,37 @@ fn main() -> io::Result<()> {
             }
             return voice_a_preview::play(Path::new(&args[1]), style, phrase);
         }
+        Some("--voice-a-enroll") => {
+            let args: Vec<_> = std::env::args_os().skip(2).collect();
+            if args.len() != 4 || args[3] != "CONFIRM" {
+                return Err(io::Error::other(
+                    "Usage: --voice-a-enroll LOCAL_PYTHON_DIR MODEL_PT SPEECH_DIR_OR_DASH CONFIRM",
+                ));
+            }
+            let speech = if args[2] == "-" {
+                None
+            } else {
+                Some(Path::new(&args[2]))
+            };
+            return prosody::enroll(Path::new(&args[0]), Path::new(&args[1]), speech);
+        }
+        Some("--voice-a-disconnect") => {
+            if std::env::args().nth(2).as_deref() != Some("CONFIRM") {
+                return Err(io::Error::other("Usage: --voice-a-disconnect CONFIRM"));
+            }
+            return prosody::disconnect();
+        }
+        Some("--voice-a-status") => {
+            println!("{}", prosody::offer()?.label);
+            return Ok(());
+        }
+        Some("--prosody-service") | Some("--prosody-render-service") => {
+            let silent = std::env::args().nth(1).as_deref() == Some("--prosody-render-service");
+            let digest = std::env::args()
+                .nth(2)
+                .ok_or_else(|| io::Error::other("Receipt required"))?;
+            return prosody::service(&digest, silent);
+        }
         Some("--service") => return service::service(false),
         Some("--render-service") => return service::service(true),
         Some("--purge") => {

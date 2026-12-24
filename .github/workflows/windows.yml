@@ -29,6 +29,7 @@ jobs:
           AURORA_HOSTED_INSTALL_QA: ${{ runner.environment }}
         run: ./installer/qa-hosted.ps1
       - name: Upload private setup and verified lifecycle receipts (not a release)
+        if: ${{ github.head_ref != 'feature/voice-prosody-v1' && github.ref_name != 'feature/voice-prosody-v1' }}
         uses: actions/upload-artifact@v4
         with:
           name: Aurora-Private-Setup-V9.1-x64
@@ -37,6 +38,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Upload verified portable QA candidate (not a release)
+        if: ${{ github.head_ref != 'feature/voice-prosody-v1' && github.ref_name != 'feature/voice-prosody-v1' }}
         uses: actions/upload-artifact@v4
         with:
           name: Aurora-portable-V9.1-nvml-receipt
@@ -51,6 +53,11 @@ jobs:
       - name: Verify SQLite and local-action privacy contracts on this exact formatted checkout
         run: python3 scripts/qa_actions_v6.py -v
       - run: python3 installer/test_payload.py -v
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Verify experimental Voice A protocol with inert TTS fixtures (no private audio)
+        run: python -B scripts/test_voice_prosody_worker.py
       - run: cargo install cargo-audit --locked
       - run: cargo audit
   licenses:

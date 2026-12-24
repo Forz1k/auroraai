@@ -28,9 +28,13 @@ STYLES = {
     "brief": (111, 85),
 }
 # The Windows Russian system voice uses the same reviewed technical dictionary.
-LEXICON = dict(line.split("\t", 1) for line in
-    (Path(__file__).resolve().parents[1] / "crates/aurora-voice/src/pronounce-ru.tsv").read_text(
-        encoding="utf-8").splitlines())
+# The Rust private worker bootstraps the *same* reviewed source and lexicon
+# bytes from its compiled binary, not a mutable on-disk script path.
+_lexicon_source = globals().get("_AURORA_LEXICON_TEXT")
+if _lexicon_source is None:
+    _lexicon_source = (Path(__file__).resolve().parents[1] /
+        "crates/aurora-voice/src/pronounce-ru.tsv").read_text(encoding="utf-8")
+LEXICON = dict(line.split("\t", 1) for line in _lexicon_source.splitlines())
 TERMS = re.compile(r"(?<![\w/.:@\\-])(?:" + "|".join(re.escape(k) for k in sorted(LEXICON, key=len, reverse=True))
                    + r")(?![\w/:@\\-]|\.\w)", re.IGNORECASE)
 LOOKUP = {k.casefold(): v for k, v in LEXICON.items()}
