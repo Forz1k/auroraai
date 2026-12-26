@@ -1,3 +1,4 @@
+use super::owned_start::OwnedStart;
 use std::{
     io::{self, BufRead, BufReader, Write},
     os::windows::{
@@ -6,7 +7,10 @@ use std::{
     },
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::mpsc::{sync_channel, Receiver, SyncSender},
+    sync::{
+        atomic::Ordering,
+        mpsc::{sync_channel, Receiver, SyncSender},
+    },
 };
 use windows_sys::Win32::System::JobObjects::*;
 pub struct Worker {
@@ -138,4 +142,28 @@ pub fn speaker(ctx: &eframe::egui::Context, voice_a: Option<&str>) -> io::Result
         cmd.arg("--service");
     }
     Worker::start(cmd, ctx.clone())
+}
+
+/// Strictly the existing enrolled Voice A backend; no WinRT fallback for this explicit route.
+pub(super) fn speaker_approved(
+    ctx: &eframe::egui::Context,
+    digest: &str,
+) -> io::Result<OwnedStart<io::Result<Worker>>> {
+    let (wake, worker_ctx) = (ctx.clone(), ctx.clone());
+    let digest = digest.to_owned();
+    OwnedStart::start(
+        move |cancel| {
+            // Never ask the legacy studio about a new flag. File identity checking
+            // is on this owned start thread, and observes cancellation between reads.
+            let helper =
+                aurora_voice::prosody::verified_approved_helper(|| cancel.load(Ordering::Acquire))?;
+            if cancel.load(Ordering::Acquire) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let mut cmd = Command::new(helper.path());
+            cmd.arg("--play").arg(digest);
+            Worker::start(cmd, worker_ctx) // all pins held through spawn; no input before job assignment
+        },
+        move || wake.request_repaint(),
+    )
 }

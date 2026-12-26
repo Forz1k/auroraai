@@ -2,7 +2,11 @@
 //! session opt-in; trusted self-contained local runtime, no shell or downloads.
 //! Worker code and lexicon are compiled into this binary. Model package and
 //! interpreter are checked before use. Not isolation from a compromised owner.
-use crate::{home, play_wave, render_uncached, Profile};
+use crate::{
+    bundle_identity, home, play_wave, render_uncached,
+    speech_policy::{self, Policy},
+    Profile,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -74,12 +78,24 @@ fn pin(path: &Path) -> io::Result<File> {
     }
     Ok(f)
 }
-fn hash_file(mut f: &File, cap: u64, started: Instant) -> io::Result<(String, u64)> {
+fn hash_file(f: &File, cap: u64, started: Instant) -> io::Result<(String, u64)> {
+    hash_with_timeout(f, cap, started, Duration::from_secs(120), &|| false)
+}
+fn hash_with_timeout(
+    mut f: &File,
+    cap: u64,
+    started: Instant,
+    limit: Duration,
+    cancelled: &impl Fn() -> bool,
+) -> io::Result<(String, u64)> {
     let mut sha = Sha256::new();
     let mut total = 0u64;
     let mut buf = vec![0u8; 1024 * 1024];
     loop {
-        if started.elapsed() > Duration::from_secs(120) {
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if started.elapsed() > limit {
             return Err(other("Истекло время проверки локального runtime"));
         }
         let n = f.read(&mut buf)?;
@@ -93,6 +109,131 @@ fn hash_file(mut f: &File, cap: u64, started: Instant) -> io::Result<(String, u6
         sha.update(&buf[..n]);
     }
     Ok((format!("{:x}", sha.finalize()), total))
+}
+/// Dedicated helper must come from the same existing manifest as the currently
+/// running Desktop. No launch/probe of the old voice-studio executable, nor any
+/// arbitrary manifest path. File pin is held through owned process creation.
+pub struct ApprovedHelper {
+    path: PathBuf,
+    _directory: File,
+    _manifest: File,
+    _desktop: File,
+    _helper: File,
+}
+impl ApprovedHelper {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+pub fn verified_approved_helper(cancelled: impl Fn() -> bool) -> io::Result<ApprovedHelper> {
+    if cancelled() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    let current = std::env::current_exe()?;
+    let root = current
+        .parent()
+        .ok_or_else(|| other("Некорректный комплект Aurora"))?;
+    let installed = aurora_layout::installed_profile()?.is_some();
+    verify_approved_bundle(root, &current, installed, &cancelled)
+}
+// Handle-level no-reparse check. Deny rename/delete of the package root and
+// write/delete of the three exact files for the duration of process creation.
+// This is consistency in a trusted, immutable package, not same-user attestation.
+fn pin_package(path: &Path, directory: bool) -> io::Result<File> {
+    local(path)?;
+    const OPEN_REPARSE_POINT: u32 = 0x00200000;
+    const BACKUP_SEMANTICS: u32 = 0x02000000;
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(if directory { 3 } else { 1 })
+        .custom_flags(OPEN_REPARSE_POINT | if directory { BACKUP_SEMANTICS } else { 0 })
+        .open(path)?;
+    let m = file.metadata()?;
+    if m.file_attributes() & 0x400 != 0
+        || (directory && !m.is_dir())
+        || (!directory && !m.is_file())
+    {
+        return Err(other("Необычный объект комплекта Aurora"));
+    }
+    Ok(file)
+}
+fn verify_approved_bundle(
+    root: &Path,
+    current: &Path,
+    installed: bool,
+    cancelled: &impl Fn() -> bool,
+) -> io::Result<ApprovedHelper> {
+    if cancelled() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    let denied = || other("Требуется согласованный комплект Aurora и Voice A с SHA-256 манифестом");
+    if current.parent() != Some(root)
+        || !current
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("aurora-desktop.exe"))
+    {
+        return Err(denied());
+    }
+    let directory = pin_package(root, true)?;
+    let root_final = root.canonicalize()?;
+    let manifest_path = root.join(if installed {
+        "INSTALLED_FILES.sha256"
+    } else {
+        "SHA256SUMS.txt"
+    });
+    let path = root.join("aurora-approved-voice.exe");
+    // Canonical parent check before opening and again after hashing held files.
+    let same_parent = || -> io::Result<bool> {
+        for p in [manifest_path.as_path(), current, path.as_path()] {
+            local(p)?;
+            if p.canonicalize()?.parent() != Some(root_final.as_path()) {
+                return Ok(false);
+            }
+        }
+        Ok(root.canonicalize()? == root_final)
+    };
+    if !same_parent()? {
+        return Err(denied());
+    }
+    let mf = pin_package(&manifest_path, false)?;
+    if mf.metadata()?.len() > bundle_identity::MAX_MANIFEST as u64 {
+        return Err(denied());
+    }
+    let mut bytes = Vec::new();
+    (&mf)
+        .take((bundle_identity::MAX_MANIFEST + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    let expected = bundle_identity::expected(&bytes)?;
+    let desktop = pin_package(current, false)?;
+    let helper = pin_package(&path, false)?;
+    if desktop.metadata()?.len() > bundle_identity::MAX_EXE
+        || helper.metadata()?.len() > bundle_identity::MAX_EXE
+    {
+        return Err(denied());
+    }
+    let start = Instant::now();
+    let limit = Duration::from_secs(15);
+    if hash_with_timeout(&desktop, bundle_identity::MAX_EXE, start, limit, cancelled)?.0
+        != expected.desktop
+        || hash_with_timeout(&helper, bundle_identity::MAX_EXE, start, limit, cancelled)?.0
+            != expected.helper
+    {
+        return Err(denied());
+    }
+    if cancelled() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    if !same_parent()? {
+        return Err(denied());
+    }
+    Ok(ApprovedHelper {
+        path,
+        _directory: directory,
+        _manifest: mf,
+        _desktop: desktop,
+        _helper: helper,
+    })
 }
 fn runtime_digest(root: &Path) -> io::Result<String> {
     local(root)?;
@@ -506,12 +647,24 @@ impl Drop for Sidecar {
 // Existing Desktop job still owns the entire service, so Escape/Stop closes
 // playback and BOTH jobs. One response per submitted text; no restart loops.
 pub fn service(expected: &str, silent: bool) -> io::Result<()> {
-    let profile = Profile::load();
-    let (mut side, mut fallback) = match Sidecar::start(expected) {
-        Ok(s) => (Some(s), "DONE_WINRT_WORKER"),
-        Err(e) if e.kind() == io::ErrorKind::TimedOut => (None, "DONE_WINRT_TIMEOUT"),
-        Err(_) => (None, "DONE_WINRT_SETUP"),
-    };
+    service_with_policy(expected, silent, Policy::ExistingFallback)
+}
+// Re-check the small, pinned registration receipt at each strict fragment. An
+// owner disconnect/re-enroll invalidates the captured digest; already audible
+// audio cannot be recalled, but no additional fragment or DONE is acknowledged.
+fn current_receipt(expected: &str) -> bool {
+    hex(expected) && read_config().is_ok_and(|(_, digest)| digest == expected)
+}
+/// Separate owner-only route. An unavailable or failed enrolled Voice A is
+/// terminal; never switch to WinRT or try downloading/registering another voice.
+pub fn approved_service(expected: &str, silent: bool) -> io::Result<()> {
+    service_with_policy(expected, silent, Policy::ApprovedOnly)
+}
+fn service_with_policy(expected: &str, silent: bool, policy: Policy) -> io::Result<()> {
+    let profile = (!policy.strict()).then(Profile::load);
+    // Strict mode begins with NO Sidecar. The first valid JSON input is sent
+    // by Desktop only after the dedicated process was assigned to its owned Job.
+    let (mut side, mut fallback) = speech_policy::initial(policy, || Sidecar::start(expected));
     let mut input = io::stdin().lock();
     loop {
         let mut line = Vec::new();
@@ -528,47 +681,72 @@ pub fn service(expected: &str, silent: bool) -> io::Result<()> {
             Ok(s) => s,
             Err(_) => {
                 println!("ERROR");
+                if policy.strict() {
+                    break;
+                }
                 continue;
             }
         };
         if payload.trim().is_empty() || payload.len() > 2048 || payload.contains('\0') {
             println!("ERROR");
+            if policy.strict() {
+                break;
+            }
             continue;
         }
-        let reply = side.as_mut().map(|s| s.request(&payload));
-        let (label, audio) = match reply {
-            Some(Ok(r)) if r.status != "ERROR" => (
-                match r.status.as_str() {
-                    "BAYA_AUTO" => "DONE_BAYA_AUTO",
-                    "BAYA_UNALIGNED" => "DONE_BAYA_UNALIGNED",
-                    _ => "DONE_BAYA_RATE_ONLY",
-                },
-                Some(Arc::<[u8]>::from(r.audio)),
-            ),
-            err => {
-                match err {
-                    Some(Err(e)) if e.kind() == io::ErrorKind::TimedOut => {
-                        fallback = "DONE_WINRT_TIMEOUT"
-                    }
-                    Some(_) => fallback = "DONE_WINRT_WORKER",
-                    None => {}
+        if policy.strict() && side.is_none() {
+            match Sidecar::start(expected) {
+                Ok(s) => side = Some(s),
+                Err(_) => {
+                    println!("ERROR_VOICE_A_UNAVAILABLE");
+                    break;
                 }
-                side = None; // latch fallback; never loop restarting heavy workers
-                (fallback, render_uncached(&profile, &payload).ok())
             }
-        };
-        match audio {
+        }
+        if policy.strict() && side.is_some() && !current_receipt(expected) {
+            println!("ERROR_VOICE_A_UNAVAILABLE");
+            break;
+        }
+        let reply = side.as_mut().map(|s| {
+            s.request(&payload)
+                .map(|r| (r.status, Arc::<[u8]>::from(r.audio)))
+        });
+        if policy.strict() && side.is_some() && !current_receipt(expected) {
+            println!("ERROR_VOICE_A_UNAVAILABLE");
+            break;
+        }
+        let decision = speech_policy::choose(policy, reply, &mut fallback, || {
+            profile
+                .as_ref()
+                .and_then(|p| render_uncached(p, &payload).ok())
+        });
+        if decision.failed_sidecar {
+            side = None;
+        } // latch fallback or terminate, never restart loops
+        match decision.audio {
             Some(w) => {
-                // UI reports the ACTUAL backend before playback. STATUS_ is
-                // informational and does not acknowledge/dequeue a request.
-                println!("STATUS_{}", label.trim_start_matches("DONE_"));
+                // STATUS is informational, DONE acknowledges successful playback (or explicit silent QA).
+                println!("STATUS_{}", decision.label.trim_start_matches("DONE_"));
                 if silent || play_wave(w).is_ok() {
-                    println!("{label}");
+                    if policy.strict() && !current_receipt(expected) {
+                        println!("ERROR_VOICE_A_UNAVAILABLE");
+                        break;
+                    }
+                    println!("{}", decision.label);
                 } else {
                     println!("ERROR");
+                    if policy.strict() {
+                        break;
+                    }
                 }
             }
-            None => println!("ERROR"),
+            None => {
+                if policy.strict() {
+                    println!("ERROR_VOICE_A_UNAVAILABLE");
+                    break;
+                }
+                println!("ERROR");
+            }
         }
     }
     Ok(())
@@ -577,6 +755,81 @@ pub fn service(expected: &str, silent: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn approved_voice_bundle_actual_pin_and_hash_refuse_legacy_mixed_or_absent() {
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = std::env::temp_dir().join(format!(
+            "aurora-approved-bundle-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let owned = Fixture(root);
+        let desktop = owned.0.join("aurora-desktop.exe");
+        assert_eq!(
+            verify_approved_bundle(&owned.0, &desktop, false, &|| true)
+                .err()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::Interrupted
+        );
+        let helper = owned.0.join("aurora-approved-voice.exe");
+        let manifest = owned.0.join("SHA256SUMS.txt");
+        fs::write(&desktop, b"synthetic desktop not executable").unwrap();
+        fs::write(
+            owned.0.join("aurora-voice-studio.exe"),
+            b"legacy fixture not executable",
+        )
+        .unwrap();
+        let legacy = format!(
+            "{}  aurora-desktop.exe\n{}  aurora-voice-studio.exe\n",
+            digest(b"synthetic desktop not executable"),
+            digest(b"legacy fixture not executable")
+        );
+        fs::write(&manifest, legacy).unwrap();
+        assert!(verify_approved_bundle(&owned.0, &desktop, false, &|| false).is_err());
+        let exact = format!(
+            "{}  aurora-desktop.exe\n{}  aurora-approved-voice.exe\n",
+            digest(b"synthetic desktop not executable"),
+            digest(b"approved fixture not executable")
+        );
+        fs::write(&manifest, &exact).unwrap();
+        assert!(verify_approved_bundle(&owned.0, &desktop, false, &|| false).is_err());
+        fs::write(&helper, b"legacy fixture not executable").unwrap();
+        assert!(verify_approved_bundle(&owned.0, &desktop, false, &|| false).is_err());
+        fs::write(&helper, b"approved fixture not executable").unwrap();
+        // Verify bytes/pin only; never execute synthetic files. An active pin denies replacement writes.
+        let checked = verify_approved_bundle(&owned.0, &desktop, false, &|| false).unwrap();
+        assert_eq!(checked.path(), helper);
+        for leaf in [&helper, &desktop, &manifest] {
+            assert!(OpenOptions::new().write(true).open(leaf).is_err());
+        }
+        // Request DELETE access to the disposable directory without any delete operation;
+        // the retained package-root pin denies renaming/deleting during process creation.
+        assert!(OpenOptions::new()
+            .access_mode(0x00010000)
+            .share_mode(7)
+            .custom_flags(0x02000000)
+            .open(&owned.0)
+            .is_err());
+        drop(checked);
+        assert!(fs::write(&desktop, b"mixed desktop").is_ok());
+        assert!(verify_approved_bundle(&owned.0, &desktop, false, &|| false).is_err());
+        fs::write(&desktop, b"synthetic desktop not executable").unwrap();
+        fs::remove_file(&manifest).unwrap();
+        assert!(verify_approved_bundle(&owned.0, &desktop, false, &|| false).is_err());
+        fs::write(owned.0.join("INSTALLED_FILES.sha256"), exact).unwrap();
+        assert!(verify_approved_bundle(&owned.0, &desktop, true, &|| false).is_ok());
+    }
+
     fn wave() -> Vec<u8> {
         let mut w = Vec::new();
         w.extend(b"RIFF");

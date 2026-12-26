@@ -10,9 +10,9 @@ import zipfile
 
 CANDIDATE = "V9.1-nvml-receipt"
 MARK = b"AuroraAI-Private-Install-V1-ID!!"
-BINS = {"aurora-"+s+".exe" for s in ("cli","desktop","listen","voice-studio","sdk-host","sdk-client")}
+BINS = {"aurora-"+s+".exe" for s in ("cli","desktop","listen","voice-studio","approved-voice","sdk-host","sdk-client")}
 REQUIRED = BINS | {"README.md", "BUILD_PROVENANCE.json", "start-portable.cmd", "SHA256SUMS.txt",
-                   "docs/PRIVATE_INSTALL_V9.md", "docs/LOCAL_SDK_V8.md", "notices/CARGO_LICENSE_INVENTORY.json"}
+                   "docs/PRIVATE_INSTALL_V9.md", "docs/LOCAL_SDK_V8.md", "docs/APPROVED_ONE_SHOT_VOICE.md", "notices/CARGO_LICENSE_INVENTORY.json"}
 MAX_FILES, MAX_TOTAL, MAX_FILE = 6000, 512*1024**2, 128*1024**2
 
 def sha(data):

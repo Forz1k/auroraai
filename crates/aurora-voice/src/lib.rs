@@ -284,10 +284,12 @@ mod tests {
         assert!(wave[128..].iter().any(|b| *b != 0));
     }
 }
+mod bundle_identity;
 pub mod disk;
 mod pronunciation;
 mod sentences;
 pub mod service;
+mod speech_policy;
 pub mod voice_a_preview;
 
 pub mod prosody;

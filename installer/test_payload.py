@@ -43,7 +43,8 @@ class DerivedPayload(unittest.TestCase):
     def test_corrupt_leaf(self):
         self.prepare(lambda d:d.__setitem__("aurora-cli.exe",b"changed"));self.reject()
     def test_missing_leaf(self):
-        self.prepare(lambda d:d.pop("aurora-cli.exe"));self.reject()
+        for name in ("aurora-cli.exe","aurora-approved-voice.exe"):
+            with self.subTest(name=name):self.prepare(lambda d:d.pop(name));self.reject()
     def test_unmanifested_and_aliases_and_traversal(self):
         for name in ("extra.exe","docs/one.md","docs/../other","docs/LOCAL_sdk_V8.md","docs/CON.txt","notices/x.txt:ads"):
             with self.subTest(name=name):self.prepare(extra=[(name,b"x")]);self.reject()
@@ -56,7 +57,7 @@ class DerivedPayload(unittest.TestCase):
             self.assertIn(v,s)
         for v in ("[run]","[uninstallrun]","[uninstalldelete]","[installdelete]","restartreplace","shellexec","runasoriginaluser","[registry]"):
             self.assertNotIn(v,s)
-        bins=list((root/"apps/aurora/src/bin").glob("*.rs"))+[root/"crates/aurora-audio/src/main.rs",root/"crates/aurora-voice/src/main.rs"]
-        self.assertEqual(len(bins),6)
+        bins=list((root/"apps/aurora/src/bin").glob("*.rs"))+[root/"crates/aurora-audio/src/main.rs",root/"crates/aurora-voice/src/main.rs",root/"crates/aurora-voice/src/bin/aurora-approved-voice.rs"]
+        self.assertEqual(len(bins),7)
         for p in bins:self.assertIn("aurora_layout::hold_or_exit()",p.read_text(encoding="utf-8"))
 if __name__=="__main__":unittest.main()

@@ -3,6 +3,7 @@ publish = false
 name = "aurora-voice"
 version = "0.1.0"
 edition = "2021"
+default-run = "aurora-voice-studio"
 
 [[bin]]
 name = "aurora-voice-studio"

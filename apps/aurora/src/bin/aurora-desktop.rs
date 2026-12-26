@@ -11,6 +11,11 @@ use aurora_core::presence::{Preferences, Style, Surface};
 mod surface;
 use presence::{Audio, Checks, Final, Mic, Probe};
 use std::sync::mpsc::TryRecvError;
+#[path = "desktop/one_shot_voice.rs"]
+mod one_shot_voice;
+#[path = "desktop/owned_start.rs"]
+mod owned_start;
+use one_shot_voice::{Notice as VoiceNotice, OnceVoice};
 #[path = "desktop/proposal.rs"]
 mod proposal;
 #[path = "desktop/vision.rs"]
@@ -53,6 +58,8 @@ struct Desktop {
     conversation_result: String,
     conversation_status: String,
     conversation_job: bool,
+    once_voice: OnceVoice,
+    once_voice_start: Option<owned_start::OwnedStart<std::io::Result<Worker>>>,
     plan: Info,
     settings_job: bool,
     work_job: bool,
@@ -126,6 +133,8 @@ impl Desktop {
             conversation_result: String::new(),
             conversation_status: String::new(),
             conversation_job: false,
+            once_voice: OnceVoice::default(),
+            once_voice_start: None,
             plan: Info::default(),
             settings_job: false,
             work_job: false,
@@ -193,6 +202,8 @@ impl Desktop {
         self.partial.clear();
     }
     fn silence_for_settings(&mut self) {
+        self.once_voice.cancel();
+        self.once_voice_start = None;
         self.disable();
         self.voice = false;
         self.speaker = None;
@@ -241,6 +252,8 @@ impl Desktop {
         self.paused = false
     }
     fn stop(&mut self) {
+        self.once_voice.cancel();
+        self.once_voice_start = None;
         self.proposal_panel.cancel();
         self.conversation_offer = None;
         if self.conversation_job {
@@ -249,6 +262,7 @@ impl Desktop {
             self.conversation_job = false;
             self.settings_job = false;
             self.conversation_status = conversation_v2::Failure::Cancelled.label().into();
+            self.once_voice.reset();
             return;
         }
         if self.active.is_some() && !self.settings_job {
@@ -404,6 +418,7 @@ impl Desktop {
             }
         };
         self.conversation_result.clear();
+        self.once_voice.reset();
         match self.rt.submit_conversation(approved, self.profile) {
             Ok(task) => {
                 self.settings_job = true;
@@ -415,6 +430,57 @@ impl Desktop {
                 self.conversation_status = "Отправляется только этот текст.".into();
             }
             Err(e) => self.conversation_status = e.into(),
+        }
+    }
+    fn approved_voice_configured(&self) -> bool {
+        self.voice
+            && self.voice_a
+            && self.voice_a_offer.is_some()
+            && self.mic.is_none()
+            && !self.paused
+            && self.prefs.style != Style::Quiet
+            && !self.onboarding
+            && self.profile.limits().llm
+    }
+    fn active_voice_configured(&self) -> bool {
+        self.approved_voice_configured()
+            && self
+                .once_voice
+                .matches_receipt(self.voice_a_offer.as_ref().map(|o| o.digest.as_str()))
+    }
+    fn can_once_voice(&self) -> bool {
+        self.once_voice.ready()
+            && self.approved_voice_configured()
+            && !self.busy()
+            && self.conversation_offer.is_none()
+    }
+    fn fail_once_voice(&mut self) {
+        self.once_voice.fail();
+        self.once_voice_start = None;
+        self.speaker = None;
+        self.playing = 0;
+        self.queue.clear();
+        self.voice_backend = "Voice A · недоступен, без подмены".into();
+    }
+    fn start_once_voice(&mut self, ctx: &egui::Context) {
+        let eligible = self.can_once_voice();
+        let Some(digest) = self.voice_a_offer.as_ref().map(|o| o.digest.clone()) else {
+            return;
+        };
+        let Some(parts) = self.once_voice.begin(eligible, true, &digest) else {
+            return;
+        };
+        // Fresh strict-mode owned worker; never reuse an ordinary fallback-enabled speaker.
+        self.speaker = None;
+        match worker::speaker_approved(ctx, &digest) {
+            Ok(start) => {
+                self.once_voice_start = Some(start);
+                self.queue = parts;
+                self.playing = 0;
+                self.voice_backend = "Voice A · проверяется комплект Aurora".into();
+                ctx.request_repaint();
+            }
+            Err(_) => self.fail_once_voice(),
         }
     }
     fn conversation_panel(&mut self, ui: &mut egui::Ui) {
@@ -502,13 +568,35 @@ impl Desktop {
                     ui.label(&self.conversation_result);
                 });
         }
+        if self.once_voice.ready() || self.once_voice.active() {
+            ui.weak("Озвучивание только после завершённого ответа, отдельным нажатием. Выбери и включи зарегистрированный Voice A, выключи микрофон. При сбое системный голос не используется.");
+            if ui
+                .add_enabled(
+                    self.can_once_voice(),
+                    egui::Button::new("Озвучить завершённый ответ Voice A"),
+                )
+                .clicked()
+            {
+                self.start_once_voice(ui.ctx());
+            }
+            if self.once_voice.active() && ui.button("Остановить озвучивание ответа").clicked()
+            {
+                self.stop();
+            }
+        }
+        let speech_status = self.once_voice.status();
+        if !speech_status.is_empty() {
+            ui.label(speech_status);
+        }
         if !self.conversation_job
+            && !self.once_voice.active()
             && self.conversation_offer.is_none()
             && ui.button("Очистить разовый диалог").clicked()
         {
             self.conversation_input.clear();
             self.conversation_result.clear();
             self.conversation_status.clear();
+            self.once_voice.reset();
         }
     }
     fn task_failed(&mut self, e: String) {
@@ -528,6 +616,25 @@ impl Desktop {
         }
     }
     fn poll(&mut self, ctx: &egui::Context) {
+        if self.once_voice.active()
+            && (!self.active_voice_configured() || self.once_voice.expired())
+        {
+            self.fail_once_voice();
+        }
+        match self.once_voice_start.as_ref().map(|start| start.poll()) {
+            Some(Ok(Ok(s))) => {
+                self.once_voice_start = None;
+                if self.active_voice_configured() && !self.once_voice.expired() {
+                    self.speaker = Some(s);
+                    self.voice_backend = "Voice A · проверяется локальный runtime".into();
+                } else {
+                    drop(s);
+                    self.fail_once_voice();
+                }
+            }
+            Some(Ok(Err(_)) | Err(TryRecvError::Disconnected)) => self.fail_once_voice(),
+            _ => {}
+        }
         while let Ok(note) = self.rt.alarms.try_recv() {
             self.alarm = note
         }
@@ -584,6 +691,10 @@ impl Desktop {
                 Ok(line) => line,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
+                    if self.once_voice.active() {
+                        self.fail_once_voice();
+                        break;
+                    }
                     self.speaker = None;
                     self.playing = 0;
                     self.voice = false;
@@ -592,6 +703,21 @@ impl Desktop {
                     break;
                 }
             };
+            if self.once_voice.active() {
+                match self.once_voice.notice(&line) {
+                    VoiceNotice::Backend(q) => self.voice_backend = q.label().into(),
+                    VoiceNotice::Acknowledged(q, finished) => {
+                        self.voice_backend = q.label().into();
+                        self.playing = 0;
+                        if finished {
+                            self.speaker = None;
+                            self.queue.clear();
+                        }
+                    }
+                    VoiceNotice::Failed => self.fail_once_voice(),
+                }
+                continue;
+            }
             let informational = line.starts_with("STATUS_");
             if !informational {
                 self.playing = self.playing.saturating_sub(1);
@@ -698,8 +824,10 @@ impl Desktop {
                     self.active = None;
                     self.conversation_job = false;
                     self.settings_job = false;
+                    self.once_voice
+                        .finish_text(r.is_ok(), &self.conversation_result);
                     self.conversation_status = match r {
-                        Ok(()) => "Разовый ответ завершён. Текст не озвучивался.".into(),
+                        Ok(()) => "Разовый ответ завершён. Автоматического озвучивания нет.".into(),
                         Err(e) => e,
                     };
                 }
@@ -728,7 +856,32 @@ impl Desktop {
                 }
             }
         }
-        if !self.queue.is_empty() {
+        if self.once_voice.active() {
+            // Exactly one outstanding fragment; no microphone handling, fallback
+            // process, or existing automatic speech path for this strict playback.
+            if !self.active_voice_configured() || self.once_voice.expired() {
+                self.fail_once_voice();
+            } else if self.once_voice_start.is_some() {
+                // Verified helper not yet available; never send a fragment or fall back.
+            } else if self.speaker.is_none() {
+                self.fail_once_voice();
+            } else if self.once_voice.can_send() {
+                let sent = self.queue.front().is_some_and(|front| {
+                    self.speaker
+                        .as_ref()
+                        .is_some_and(|p| p.send(&serde_json::to_string(front).unwrap()))
+                });
+                if sent && self.once_voice.sent() {
+                    self.playing = 1;
+                    self.queue.pop_front();
+                } else {
+                    self.fail_once_voice();
+                }
+            }
+            if let Some(wait) = self.once_voice.remaining() {
+                ctx.request_repaint_after(wait);
+            }
+        } else if !self.queue.is_empty() {
             if self.mic.is_some() && !self.paused {
                 self.echo_pause_ack = false;
                 self.control("PAUSE");
@@ -1114,6 +1267,8 @@ impl eframe::App for Desktop {
                         .changed()
                         && !self.voice
                     {
+                        self.once_voice.cancel();
+                        self.once_voice_start = None;
                         self.speaker = None;
                         self.playing = 0;
                         self.queue.clear();
