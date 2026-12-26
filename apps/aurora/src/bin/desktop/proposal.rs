@@ -125,11 +125,10 @@ impl Panel {
                 }
             }
         }
-        if self.session.is_some() || self.proposal.is_some() {
-            if ui.button("Отозвать / закрыть локальный приём").clicked()
-            {
-                self.cancel();
-            }
+        if (self.session.is_some() || self.proposal.is_some())
+            && ui.button("Отозвать / закрыть локальный приём").clicked()
+        {
+            self.cancel();
         }
         if let Some(text) = self.proposal.as_ref().and_then(Received::text) {
             ui.label("Полученный текст (не выполнен):");
