@@ -11,6 +11,8 @@ use aurora_core::presence::{Preferences, Style, Surface};
 mod surface;
 use presence::{Audio, Checks, Final, Mic, Probe};
 use std::sync::mpsc::TryRecvError;
+#[path = "desktop/proposal.rs"]
+mod proposal;
 #[path = "desktop/vision.rs"]
 mod vision;
 #[path = "desktop/worker.rs"]
@@ -46,6 +48,7 @@ struct Desktop {
     personality_editor: Option<personality_editor::Editor>,
     active: Option<Task>,
     conversation_offer: Option<conversation_v2::Offer>,
+    proposal_panel: proposal::Panel,
     conversation_input: String,
     conversation_result: String,
     conversation_status: String,
@@ -118,6 +121,7 @@ impl Desktop {
             rt,
             active: None,
             conversation_offer: None,
+            proposal_panel: proposal::Panel::default(),
             conversation_input: String::new(),
             conversation_result: String::new(),
             conversation_status: String::new(),
@@ -237,6 +241,7 @@ impl Desktop {
         self.paused = false
     }
     fn stop(&mut self) {
+        self.proposal_panel.cancel();
         self.conversation_offer = None;
         if self.conversation_job {
             // Cancel only this typed text request. Do not start/stop any audio workers.
@@ -274,6 +279,7 @@ impl Desktop {
         if q.trim().is_empty() {
             return;
         }
+        self.proposal_panel.cancel();
         self.conversation_offer = None;
         if src != Source::Keyboard && aurora_core::local::game::is_command(&q) {
             self.error = "Игровая диагностика доступна только вручную.".into();
@@ -412,7 +418,7 @@ impl Desktop {
         }
     }
     fn conversation_panel(&mut self, ui: &mut egui::Ui) {
-        ui.weak("Разовый текстовый запрос, протокол 2. Существующий аккаунт и модель ChatGPT; без инструментов, памяти, истории или микрофона. Внешний NEXORA транспорт ещё не подключён.");
+        ui.weak("Разовый текстовый запрос, протокол 2. Существующий аккаунт и модель ChatGPT; без инструментов, памяти, истории или микрофона. Локальный приём предложения из NEXORA требует отдельного ручного сопряжения и не разрешает отправку модели.");
         ui.weak("После подтверждения локальная регистрация может штатно обновить разрешение/каталог и расходовать лимит плана. Автоповторов и платного резервного API нет.");
         let can = self.can_conversation();
         if self.conversation_offer.as_ref().is_some_and(|o| {
@@ -446,6 +452,14 @@ impl Desktop {
             .clicked()
         {
             self.prepare_conversation();
+        }
+        let can_receive = can && self.conversation_offer.is_none();
+        if let Some(text) =
+            self.proposal_panel
+                .ui(ui, can_receive, self.conversation_input.is_empty())
+        {
+            self.conversation_input = text;
+            self.prepare_conversation(); // preview only; exact existing separate owner approval below
         }
         if let Some(offer) = self.conversation_offer.as_ref() {
             ui.label(format!("Назначение: ChatGPT · {}", offer.model()));
@@ -826,6 +840,8 @@ impl Desktop {
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll(ctx);
+        let proposal_enabled = self.can_conversation() && self.conversation_offer.is_none();
+        self.proposal_panel.poll(proposal_enabled, ctx);
         let shortcuts = egui::Modifiers {
             ctrl: true,
             shift: true,

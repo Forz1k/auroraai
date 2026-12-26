@@ -55,7 +55,7 @@ fn identifier(s: &str, max: usize, punctuation: &[u8]) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || punctuation.contains(&b))
 }
-fn visible(s: &str) -> bool {
+pub(crate) fn valid_text(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= MAX_INPUT_BYTES && s.chars().all(|c| {
         (c == '\n' || !c.is_control()) && !matches!(c,
             '\u{061c}'|'\u{00ad}'|'\u{180e}'|'\u{200b}'..='\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')
@@ -90,7 +90,7 @@ impl Offer {
         if version != VERSION || capability != CHATGPT_TEXT_ONCE {
             return Err(Failure::Protocol);
         }
-        if !visible(&text)
+        if !valid_text(&text)
             || !identifier(&registration, 256, b"._-")
             || !identifier(&model, 128, b"-_.:")
         {

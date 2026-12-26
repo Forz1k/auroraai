@@ -1,6 +1,7 @@
 //! Explicit single-connection loopback SDK. This module has no links to model routes or Connector.
 mod client;
 pub mod console;
+pub mod proposal;
 mod server;
 mod wire;
 pub use client::{Client, PendingClient};
