@@ -1,4 +1,4 @@
-use super::{Assistant, Mode, Source};
+use super::{conversation_v2, Assistant, Mode, Source};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
@@ -92,10 +92,16 @@ impl Drop for Task {
         self.cancel()
     }
 }
+enum JobKind {
+    Normal {
+        q: String,
+        mode: Mode,
+        source: Source,
+    },
+    Conversation(conversation_v2::Approved),
+}
 struct Job {
-    q: String,
-    mode: Mode,
-    source: Source,
+    kind: JobKind,
     profile: Profile,
     token: CancellationToken,
     out: Sender<Event>,
@@ -142,12 +148,26 @@ impl Runtime {
  continue},
  Some(job)=l.recv()=>job,
  };
- let Job{source,q,profile,mode,token,out}=job;
+ let Job{kind,profile,token,out}=job;
  let result=tokio::select!{biased;
  _=stop.cancelled()=>break,
  _=token.cancelled()=>continue,
  result=async{
  let a=assistant.as_mut().map_err(|e|e.clone())?;
+ let (source,q,mode)=match kind{
+ JobKind::Normal{source,q,mode}=>(source,q,mode),
+ JobKind::Conversation(approved)=>{
+  // Dedicated provider route: no local command dispatch, history/memory lookup,
+  // PlanInfo/account update event, background job, or voice/microphone action.
+  let Some(store)=a.plan.as_mut() else {return Err(conversation_v2::Failure::Unavailable.label().to_string())};
+  return conversation_v2::execute(approved,profile.limits().llm,token.clone(),|part|{
+    let out=out.clone();let wake=wake.clone();async move {let ok=out.send(Event::Part(part)).await.is_ok();wake();ok}
+  },|request,output|async move{
+    let choice=super::Choice{registration:request.registration,model:request.model,continue_cloud:false};
+    store.send_conversation_once(&choice,&request.text,move|part|{let sink=output.clone();async move{sink.part(part).await}}).await
+  }).await.map_err(|e|e.label().to_string());
+ }
+ };
  let result=a.request_with_cancel(source,&q,profile,&mode,Some(&token),|part|async{
  let ok=out.send(Event::Part(part)).await.is_ok();
  wake();ok
@@ -201,16 +221,37 @@ impl Runtime {
         if background && !matches!(mode, Mode::Local) {
             return Err("Фоновые запросы в облако запрещены");
         }
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         if q.len() > 8192 {
             return Err("Слишком длинный запрос");
         }
+        self.enqueue(JobKind::Normal { q, mode, source }, profile, background)
+    }
+    /// A one-shot, owner-confirmed text offer is consumed by the existing queue.
+    /// This route cannot accept arbitrary Core commands or run in background.
+    pub fn submit_conversation(
+        &self,
+        approved: conversation_v2::Approved,
+        profile: Profile,
+    ) -> Result<Task, &'static str> {
+        if !profile.limits().llm {
+            return Err(conversation_v2::Failure::Restricted.label());
+        }
+        if !approved.ready() {
+            return Err(conversation_v2::Failure::Expired.label());
+        }
+        self.enqueue(JobKind::Conversation(approved), profile, false)
+    }
+    fn enqueue(
+        &self,
+        kind: JobKind,
+        profile: Profile,
+        background: bool,
+    ) -> Result<Task, &'static str> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         let (out, events) = mpsc::channel(32);
         let token = self.shutdown.child_token();
         let job = Job {
-            q,
-            mode,
-            source,
+            kind,
             profile,
             out,
             token: token.clone(),
@@ -348,6 +389,36 @@ mod provider_entry_tests {
             "fixture".into(),
         )
         .unwrap()
+    }
+    #[test]
+    fn conversation_v2_missing_registration_is_unavailable_without_provider_or_local_fallback() {
+        let rt = Runtime::with(Ok(app()), Arc::new(|| {}));
+        let approved = || {
+            conversation_v2::Offer::negotiate(
+                2,
+                1,
+                "5 + 6".into(),
+                "fixture-account".into(),
+                "fixture-model".into(),
+            )
+            .unwrap()
+            .confirm("fixture-account", "fixture-model", true)
+            .unwrap()
+        };
+        assert!(rt
+            .submit_conversation(approved(), Profile::Offline)
+            .is_err());
+        let mut job = rt
+            .submit_conversation(approved(), Profile::Balanced)
+            .unwrap();
+        assert!(
+            matches!(job.events.blocking_recv(), Some(Event::Done(Err(e))) if e == conversation_v2::Failure::Unavailable.label())
+        );
+        assert!(job.events.blocking_recv().is_none());
+        let mut ordinary = rt
+            .submit(Source::Keyboard, "5 + 6".into(), Profile::Balanced, false)
+            .unwrap();
+        assert!(matches!(ordinary.events.blocking_recv(), Some(Event::Part(s)) if s == "11"));
     }
     fn offline_answer(rt: &Runtime, source: Source, q: &str, mode: Mode) -> Vec<Event> {
         let mut t = rt

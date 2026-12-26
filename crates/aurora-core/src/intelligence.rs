@@ -380,6 +380,63 @@ impl Store {
         }
         Ok(r?)
     }
+    /// One explicitly approved SDK V2 text turn. Preserve the active registration,
+    /// selected model, allowed model catalog and quota handling, but never borrow or
+    /// reset the desktop's conversation history, personality, memory or tool router.
+    pub(crate) async fn send_conversation_once<F: std::future::Future<Output = bool>>(
+        &mut self,
+        choice: &Choice,
+        text: &str,
+        mut emit: impl FnMut(String) -> F,
+    ) -> std::result::Result<(), crate::conversation_v2::Failure> {
+        use crate::conversation_v2::Failure;
+        if choice.continue_cloud {
+            return Err(Failure::Denied);
+        }
+        let (s, rev) = self.prepare_send(choice).await.map_err(|e| {
+            let reason = e.to_string();
+            if reason == plan::LIMIT || reason == plan::RATE {
+                Failure::Quota
+            } else {
+                Failure::Unavailable
+            }
+        })?;
+        let fresh = plan::CloudConversation::default();
+        let changed = std::cell::Cell::new(false);
+        let result = plan::stream_with_style(
+            &s,
+            &choice.model,
+            text,
+            &fresh,
+            Default::default(),
+            |part| {
+                // Never forward more text after the active registration/revision is
+                // observed to change. Already transmitted/displayed data cannot be recalled.
+                let future = if self.check_rev(&s, rev).is_ok() {
+                    Some(emit(part))
+                } else {
+                    changed.set(true);
+                    None
+                };
+                async move {
+                    match future {
+                        Some(f) => f.await,
+                        None => false,
+                    }
+                }
+            },
+        )
+        .await;
+        if result.as_ref().is_err_and(|e| e.pauses_plan()) {
+            self.pause(&s, rev).map_err(|_| Failure::Unavailable)?;
+            return Err(Failure::Quota);
+        }
+        if changed.get() || self.check_rev(&s, rev).is_err() {
+            return Err(Failure::ScopeChanged);
+        }
+        result.map_err(|_| Failure::Unavailable)
+    }
+
     pub async fn send_with_style<F: std::future::Future<Output = bool>>(
         &mut self,
         choice: &Choice,

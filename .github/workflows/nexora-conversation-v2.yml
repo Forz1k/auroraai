@@ -1,0 +1,19 @@
+name: Aurora conversation-only protocol 2
+on:
+  push:
+    branches: [feature/nexora-conversation-v2]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup component add rustfmt
+      - run: cargo fmt --all -- --check
+      - run: cargo test --locked -p aurora-core conversation_v2 -- --nocapture
+      - run: cargo test --locked -p aurora-intelligence one_shot_fresh -- --nocapture
+      - run: cargo check --locked -p aurora --bin aurora-desktop

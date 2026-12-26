@@ -386,6 +386,41 @@ mod tests {
         assert!(h.turns.is_empty());
     }
     #[test]
+    fn one_shot_fresh_conversation_emits_literal_text_without_saved_context_or_tools() {
+        let mut ordinary = CloudConversation::default();
+        ordinary.enter(&crate::Choice {
+            registration: "fixture".into(),
+            model: "fixture".into(),
+            continue_cloud: true,
+        });
+        ordinary.remember("SYNTHETIC_OLD_CONTEXT", "SYNTHETIC_OLD_REPLY");
+        let one_shot = payload(
+            "fixture",
+            "/chatgpt login",
+            &CloudConversation::default(),
+            Personality::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            one_shot["input"],
+            json!([{"role":"user","content":"/chatgpt login"}])
+        );
+        assert_eq!(one_shot["store"], false);
+        assert_eq!(one_shot["stream"], true);
+        assert!(!one_shot.as_object().unwrap().contains_key("tools"));
+        assert!(!one_shot
+            .as_object()
+            .unwrap()
+            .contains_key("previous_response_id"));
+        assert!(!one_shot.to_string().contains("SYNTHETIC_OLD"));
+        assert!(
+            payload("fixture", "ordinary", &ordinary, Personality::default())
+                .unwrap()
+                .to_string()
+                .contains("SYNTHETIC_OLD_CONTEXT")
+        );
+    }
+    #[test]
     fn quota_not_assumed_from_every_429() {
         assert_eq!(http_error(429, br#"{"detail":"unstructured"}"#), RATE);
         assert_eq!(

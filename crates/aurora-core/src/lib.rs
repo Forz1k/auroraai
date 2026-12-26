@@ -505,6 +505,7 @@ Action::Chat => {
         }
     }
 }
+pub mod conversation_v2;
 pub mod local;
 mod math;
 pub mod runtime;

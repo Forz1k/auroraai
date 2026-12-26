@@ -16,6 +16,7 @@ mod vision;
 #[path = "desktop/worker.rs"]
 mod worker;
 use aurora_core::{
+    conversation_v2,
     intelligence::Info,
     runtime::{Event, Profile, Runtime, Task, PROFILES},
     Choice, Mode, Source,
@@ -44,6 +45,11 @@ struct Desktop {
     vision: vision::Vision,
     personality_editor: Option<personality_editor::Editor>,
     active: Option<Task>,
+    conversation_offer: Option<conversation_v2::Offer>,
+    conversation_input: String,
+    conversation_result: String,
+    conversation_status: String,
+    conversation_job: bool,
     plan: Info,
     settings_job: bool,
     work_job: bool,
@@ -111,6 +117,11 @@ impl Desktop {
             personality_editor: None,
             rt,
             active: None,
+            conversation_offer: None,
+            conversation_input: String::new(),
+            conversation_result: String::new(),
+            conversation_status: String::new(),
+            conversation_job: false,
             plan: Info::default(),
             settings_job: false,
             work_job: false,
@@ -226,6 +237,15 @@ impl Desktop {
         self.paused = false
     }
     fn stop(&mut self) {
+        self.conversation_offer = None;
+        if self.conversation_job {
+            // Cancel only this typed text request. Do not start/stop any audio workers.
+            self.active = None;
+            self.conversation_job = false;
+            self.settings_job = false;
+            self.conversation_status = conversation_v2::Failure::Cancelled.label().into();
+            return;
+        }
         if self.active.is_some() && !self.settings_job {
             if let Some(turn) = self.log.last_mut() {
                 turn.stop();
@@ -254,6 +274,7 @@ impl Desktop {
         if q.trim().is_empty() {
             return;
         }
+        self.conversation_offer = None;
         if src != Source::Keyboard && aurora_core::local::game::is_command(&q) {
             self.error = "Игровая диагностика доступна только вручную.".into();
             return;
@@ -323,6 +344,157 @@ impl Desktop {
         match self.rt.submit_routed(src, q, self.profile, mode, false) {
             Ok(task) => self.active = Some(task),
             Err(e) => self.task_failed(e.into()),
+        }
+    }
+    fn can_conversation(&self) -> bool {
+        !self.busy()
+            && self.profile.limits().llm
+            && self.plan_mode != Routing::Local
+            && !self.plan.limited
+            && self.plan.catalog_matches_registration
+            && self.plan.registration.is_some()
+            && self.plan.models.iter().any(|m| m.slug == self.plan_model)
+    }
+    fn prepare_conversation(&mut self) {
+        self.conversation_offer = None;
+        if !self.can_conversation() {
+            self.conversation_status = conversation_v2::Failure::Unavailable.label().into();
+            return;
+        }
+        let Some(registration) = self.plan.registration.clone() else {
+            return;
+        };
+        match conversation_v2::Offer::negotiate(
+            conversation_v2::VERSION,
+            conversation_v2::CHATGPT_TEXT_ONCE,
+            self.conversation_input.clone(),
+            registration,
+            self.plan_model.clone(),
+        ) {
+            Ok(offer) => {
+                self.conversation_offer = Some(offer);
+                self.conversation_status =
+                    "Проверь точный текст и отдельно подтверди отправку.".into();
+            }
+            Err(e) => self.conversation_status = e.label().into(),
+        }
+    }
+    fn approve_conversation(&mut self) {
+        let Some(offer) = self.conversation_offer.take() else {
+            return;
+        };
+        if !self.can_conversation() {
+            self.conversation_status = conversation_v2::Failure::Denied.label().into();
+            return;
+        }
+        let Some(registration) = self.plan.registration.as_deref() else {
+            return;
+        };
+        let approved = match offer.confirm(registration, &self.plan_model, true) {
+            Ok(approved) => approved,
+            Err(e) => {
+                self.conversation_status = e.label().into();
+                return;
+            }
+        };
+        self.conversation_result.clear();
+        match self.rt.submit_conversation(approved, self.profile) {
+            Ok(task) => {
+                self.settings_job = true;
+                self.game_job = false;
+                self.actions_job = false;
+                self.work_job = false;
+                self.conversation_job = true;
+                self.active = Some(task);
+                self.conversation_status = "Отправляется только этот текст.".into();
+            }
+            Err(e) => self.conversation_status = e.into(),
+        }
+    }
+    fn conversation_panel(&mut self, ui: &mut egui::Ui) {
+        ui.weak("Разовый текстовый запрос, протокол 2. Существующий аккаунт и модель ChatGPT; без инструментов, памяти, истории или микрофона. Внешний NEXORA транспорт ещё не подключён.");
+        ui.weak("После подтверждения локальная регистрация может штатно обновить разрешение/каталог и расходовать лимит плана. Автоповторов и платного резервного API нет.");
+        let can = self.can_conversation();
+        if self.conversation_offer.as_ref().is_some_and(|o| {
+            !can || !o.matches(
+                self.plan.registration.as_deref().unwrap_or(""),
+                &self.plan_model,
+            ) || o.valid_for().is_zero()
+        }) {
+            self.conversation_offer = None;
+            self.conversation_status =
+                "Предложение истекло или выбор изменился; подготовь запрос заново.".into();
+        }
+        ui.add_enabled(
+            self.conversation_offer.is_none() && !self.conversation_job,
+            egui::TextEdit::multiline(&mut self.conversation_input)
+                .char_limit(conversation_v2::MAX_INPUT_BYTES)
+                .desired_rows(3)
+                .hint_text("Введи или вставь один текстовый запрос"),
+        );
+        ui.weak(format!(
+            "{} / {} байт UTF-8",
+            self.conversation_input.len(),
+            conversation_v2::MAX_INPUT_BYTES
+        ));
+        if ui
+            .add_enabled(
+                can && self.conversation_offer.is_none()
+                    && self.conversation_input.len() <= conversation_v2::MAX_INPUT_BYTES,
+                egui::Button::new("Показать точный запрос"),
+            )
+            .clicked()
+        {
+            self.prepare_conversation();
+        }
+        if let Some(offer) = self.conversation_offer.as_ref() {
+            ui.label(format!("Назначение: ChatGPT · {}", offer.model()));
+            ui.label(format!("Активный аккаунт: {}", self.plan.label));
+            egui::ScrollArea::vertical()
+                .id_salt("conversation_v2_review")
+                .max_height(160.)
+                .show(ui, |ui| {
+                    ui.label(offer.text());
+                });
+            ui.weak("Отправляется только показанный текст. Отмена не отзывает данные, уже переданные провайдеру.");
+            ui.ctx().request_repaint_after(offer.valid_for());
+            let mut approve = false;
+            let mut reject = false;
+            ui.horizontal_wrapped(|ui| {
+                approve = ui
+                    .add_enabled(can, egui::Button::new("Разрешить один запрос в ChatGPT"))
+                    .clicked();
+                reject = ui.button("Отменить").clicked();
+            });
+            if reject {
+                self.conversation_offer = None;
+                self.conversation_status = conversation_v2::Failure::Denied.label().into();
+            } else if approve {
+                self.approve_conversation();
+            }
+        }
+        if self.conversation_job && ui.button("Остановить разовый запрос").clicked()
+        {
+            self.stop();
+        }
+        if !self.conversation_status.is_empty() {
+            ui.label(&self.conversation_status);
+        }
+        if !self.conversation_result.is_empty() {
+            egui::ScrollArea::vertical()
+                .id_salt("conversation_v2_result")
+                .max_height(180.)
+                .show(ui, |ui| {
+                    ui.label(&self.conversation_result);
+                });
+        }
+        if !self.conversation_job
+            && self.conversation_offer.is_none()
+            && ui.button("Очистить разовый диалог").clicked()
+        {
+            self.conversation_input.clear();
+            self.conversation_result.clear();
+            self.conversation_status.clear();
         }
     }
     fn task_failed(&mut self, e: String) {
@@ -458,6 +630,7 @@ impl Desktop {
                     self.actions.preview = p;
                 }
                 Event::GameState(active) => self.game_active = Some(active),
+                Event::Part(s) if self.conversation_job => self.conversation_result.push_str(&s),
                 Event::Part(s) if self.game_job => self.game_result.push_str(&s),
                 Event::Part(s) if self.actions_job => {
                     self.actions.output.push_str(&s);
@@ -506,6 +679,15 @@ impl Desktop {
                     {
                         self.queue.extend(self.split.push(&s, false))
                     }
+                }
+                Event::Done(r) if self.conversation_job => {
+                    self.active = None;
+                    self.conversation_job = false;
+                    self.settings_job = false;
+                    self.conversation_status = match r {
+                        Ok(()) => "Разовый ответ завершён. Текст не озвучивался.".into(),
+                        Err(e) => e,
+                    };
                 }
                 Event::Done(r) => {
                     self.checks.finish(r.is_ok());
@@ -600,7 +782,9 @@ impl Desktop {
 
     fn snapshot(&self) -> surface::Snapshot<'_> {
         let last = self.log.last();
-        let text_received = if self.game_job {
+        let text_received = if self.conversation_job {
+            !self.conversation_result.is_empty()
+        } else if self.game_job {
             !self.game_result.is_empty()
         } else if self.work_job {
             !self.work_result.is_empty()
@@ -824,6 +1008,7 @@ impl eframe::App for Desktop {
                         ui.selectable_value(&mut self.plan_mode,Routing::ChatGpt,"Введённый текст в ChatGPT");
                       });
                     });
+                    ui.collapsing("Разовый ChatGPT · без действий",|ui|self.conversation_panel(ui));
                 });
                 if !self.alarm.is_empty() {
                     ui.horizontal(|ui| {
