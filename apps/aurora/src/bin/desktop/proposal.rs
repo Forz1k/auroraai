@@ -3,6 +3,7 @@ use aurora_core::sdk::loopback::{
     proposal::{Event, PrivateDisplay, Received, Session},
     Ticket,
 };
+use eframe::egui;
 
 #[derive(Default)]
 pub(super) struct Panel {
