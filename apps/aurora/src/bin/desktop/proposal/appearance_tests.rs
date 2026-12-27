@@ -62,13 +62,16 @@ fn wait(ctx: &egui::Context, panel: &mut Panel, condition: impl Fn(&Panel) -> bo
 #[test]
 fn appearance_ui_explicit_copy_start_and_cancel() {
     let ctx = egui::Context::default();
-    let mut panel = Panel::default();
-    let draft = Some("Синтетическая ночь");
-    panel.status = "Previous unrelated reply receipt";
+    let mut panel = Panel {
+        status: "Previous unrelated reply receipt",
+        ..Default::default()
+    };
+    let draft_text = "Синтетическая ночь";
+    let draft = Some(draft_text);
     let initial = frame(&ctx, &mut panel, false, draft, vec![]);
     assert!(panel.session.is_none() && panel.appearance_draft.is_empty());
     let copied = click(&ctx, &mut panel, false, draft, initial.copy.unwrap());
-    assert_eq!(panel.appearance_draft, draft.unwrap());
+    assert_eq!(panel.appearance_draft, draft_text);
     assert!(panel.session.is_none());
     click(&ctx, &mut panel, false, draft, copied.start.unwrap()); // microphone/busy gate would leave Start disabled
     assert!(panel.session.is_none());
@@ -125,8 +128,10 @@ fn appearance_ui_cross_language_owner_allow() {
     let dotnet = std::env::var("NEXORA_PROPOSAL_QA_DOTNET").expect("explicit test runtime path");
     let dll = std::env::var("NEXORA_PROPOSAL_QA_DLL").expect("explicit test-only fixture path");
     let ctx = egui::Context::default();
-    let mut panel = Panel::default();
-    panel.status = "Previous unrelated reply receipt";
+    let mut panel = Panel {
+        status: "Previous unrelated reply receipt",
+        ..Default::default()
+    };
     let draft = Some("Синтетическая ночь");
     let probe = frame(&ctx, &mut panel, true, draft, vec![]);
     click(&ctx, &mut panel, true, draft, probe.copy.unwrap());

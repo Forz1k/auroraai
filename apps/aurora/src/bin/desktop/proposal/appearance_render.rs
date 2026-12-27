@@ -207,8 +207,10 @@ pub(crate) fn hosted_appearance_render() -> i32 {
         },
         Box::new(move |cc| {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
-            let mut panel = Panel::default();
-            panel.appearance_draft = "Синтетическая ночь".to_owned();
+            let panel = Panel {
+                appearance_draft: "Синтетическая ночь".to_owned(),
+                ..Default::default()
+            };
             Ok(Box::new(Fixture {
                 panel,
                 root: root_for_app,
