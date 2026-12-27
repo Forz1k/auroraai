@@ -442,9 +442,11 @@ async fn reply_v2_session_owner_decision_and_revocation() {
 #[tokio::test]
 #[ignore = "explicit owned cross-language C# fixture only"]
 async fn reply_cross_language_owned_client() {
-    cross_language_owned_client(false).await;
+    cross_language_owned_client(REPLY_CAPABILITY).await;
 }
-async fn cross_language_owned_client(appearance: bool) {
+async fn cross_language_owned_client(capability: u8) {
+    let appearance = capability == APPEARANCE_CAPABILITY;
+    let workflow = capability == WORKFLOW_CAPABILITY;
     use std::{
         io::{BufRead, BufReader, Write},
         process::{Child, Command, Stdio},
@@ -459,7 +461,9 @@ async fn cross_language_owned_client(appearance: bool) {
     }
     let dotnet = std::env::var("NEXORA_PROPOSAL_QA_DOTNET").expect("explicit test runtime path");
     let dll = std::env::var("NEXORA_PROPOSAL_QA_DLL").expect("explicit test-only fixture path");
-    let mut session = if appearance {
+    let mut session = if workflow {
+        Session::start_workflow("Синтетическое утро", || {}).unwrap()
+    } else if appearance {
         Session::start_appearance("Синтетическая ночь", || {}).unwrap()
     } else {
         Session::start_reply("Синтетический ответ /shutdown", || {}).unwrap()
@@ -470,7 +474,9 @@ async fn cross_language_owned_client(appearance: bool) {
     let mut child = Owned(
         Command::new(dotnet)
             .arg(dll)
-            .arg(if appearance {
+            .arg(if workflow {
+                "--owned-workflow-interop"
+            } else if appearance {
                 "--owned-appearance-interop"
             } else {
                 "--owned-reply-interop"
@@ -504,7 +510,9 @@ async fn cross_language_owned_client(appearance: bool) {
     assert!(matches!(next(&session).await, Event::Sent));
     assert!(
         rx.recv_timeout(Duration::from_secs(4)).unwrap()
-            == if appearance {
+            == if workflow {
+                "CROSS_WORKFLOW_CLIENT=EXACT_TYPED_PHRASE"
+            } else if appearance {
                 "CROSS_APPEARANCE_CLIENT=EXACT_TYPED_NAME"
             } else {
                 "CROSS_REPLY_CLIENT=EXACT_INERT_TEXT"
@@ -519,7 +527,9 @@ async fn cross_language_owned_client(appearance: bool) {
         assert!(Instant::now() < stop);
         sleep(Duration::from_millis(20)).await;
     }
-    if appearance {
+    if workflow {
+        println!("AURORA_NEXORA_WORKFLOW_CROSS_LANGUAGE=PASS;session=actual_rust;client=actual_csharp;fixture=synthetic;provider=NOT_RUN");
+    } else if appearance {
         println!("AURORA_NEXORA_APPEARANCE_CROSS_LANGUAGE=PASS;session=actual_rust;client=actual_csharp;fixture=synthetic;provider=NOT_RUN");
     } else {
         println!("AURORA_NEXORA_REPLY_CROSS_LANGUAGE=PASS;session=actual_rust;client=actual_csharp;fixture=synthetic;provider=NOT_RUN");
@@ -709,7 +719,7 @@ async fn appearance_v2_refuses_reply_and_proposal_and_wrong_owner() {
 #[tokio::test]
 #[ignore = "explicit owned cross-language C# fixture only"]
 async fn appearance_cross_language_owned_client() {
-    cross_language_owned_client(true).await;
+    cross_language_owned_client(APPEARANCE_CAPABILITY).await;
 }
 
 #[tokio::test]
@@ -761,10 +771,185 @@ async fn appearance_v2_owner_deadline_and_transcript_replay() {
     assert!(open(&next.offer, &next.transcript(OFFER), &mut ciphertext).is_err());
 }
 
+#[tokio::test]
+#[ignore = "explicit owned cross-language C# fixture only"]
+async fn workflow_cross_language_owned_client() {
+    cross_language_owned_client(WORKFLOW_CAPABILITY).await;
+}
+
+#[tokio::test]
+async fn workflow_v2_exact_type_grant_and_bounds() {
+    for approve in [false, true] {
+        let mut session = Session::start_workflow("Синтетическое утро", || {}).unwrap();
+        let Event::Ready(port, code) = next(&session).await else {
+            panic!("expected ready")
+        };
+        let (mut client, keys) = peer_cap(
+            port,
+            PairCode::parse(code.text()).unwrap(),
+            WORKFLOW_CAPABILITY,
+        )
+        .await
+        .unwrap();
+        let Event::Pending(ticket) = next(&session).await else {
+            panic!("expected pending")
+        };
+        assert_eq!(ticket, keys.ticket);
+        assert!(timeout(Duration::from_millis(30), client.peek(&mut [0]))
+            .await
+            .is_err());
+        assert!(TcpStream::connect((wire::LOCAL, port)).await.is_err());
+        if !approve {
+            drop(session);
+            assert_eq!(
+                timeout(Duration::from_secs(2), client.read(&mut [0]))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+            continue;
+        }
+        assert!(session.allow(ticket));
+        assert!(!session.allow(ticket));
+        grant(&mut client, &keys).await.unwrap();
+        let mut envelope = read(
+            &mut client,
+            OFFER,
+            TAG_BYTES + 2,
+            TAG_BYTES + 1 + MAX_WORKFLOW_PHRASE_BYTES,
+        )
+        .await
+        .unwrap();
+        let payload = open(&keys.offer, &keys.transcript(OFFER), &mut envelope).unwrap();
+        assert_eq!(payload[0], WORKFLOW_REVIEW_KIND);
+        assert_eq!(&payload[1..], "Синтетическое утро".as_bytes());
+        seal_write(
+            &mut client,
+            RECEIPT,
+            &keys.receipt,
+            &keys.transcript(RECEIPT),
+            &[1],
+        )
+        .await
+        .unwrap();
+        assert!(matches!(next(&session).await, Event::Sent));
+        assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
+    }
+    for phrase in [
+        "",
+        " ",
+        "x\ny",
+        "x\t",
+        "x\u{202e}",
+        "x\u{0600}",
+        "x\u{110bd}",
+        "x\u{e0001}",
+        &"x".repeat(49),
+        &"😀".repeat(25),
+    ] {
+        assert!(!valid_workflow_phrase(phrase));
+        assert!(Session::start_workflow(phrase, || {}).is_err());
+    }
+    assert!(valid_workflow_phrase(&"ࠀ".repeat(48)));
+}
+
+#[tokio::test]
+async fn workflow_v2_refuses_old_caps_wrong_ticket_and_replay() {
+    for wrong in [CAPABILITY, REPLY_CAPABILITY, APPEARANCE_CAPABILITY] {
+        let host = Host::bind().await.unwrap();
+        let port = host.port().unwrap();
+        let key = PairCode::parse(host.private_display().as_str()).unwrap();
+        let (_allow, rx) = oneshot::channel();
+        let server = tokio::spawn(host.send_workflow(
+            Zeroizing::new("Morning".into()),
+            rx,
+            CancellationToken::new(),
+            |_| panic!("wrong capability"),
+        ));
+        assert!(peer_cap(port, key, wrong).await.is_err());
+        assert!(server.await.unwrap().is_err());
+    }
+    let host = Host::bind().await.unwrap();
+    let port = host.port().unwrap();
+    let key = PairCode::parse(host.private_display().as_str()).unwrap();
+    let (allow, rx) = oneshot::channel();
+    let (notice, pending) = oneshot::channel();
+    let server = tokio::spawn(host.send_workflow(
+        Zeroizing::new("Morning".into()),
+        rx,
+        CancellationToken::new(),
+        |t| {
+            let _ = notice.send(t);
+        },
+    ));
+    let (mut peer, keys) = peer_cap(port, key, WORKFLOW_CAPABILITY).await.unwrap();
+    let mut wrong = pending.await.unwrap();
+    wrong.0[0] ^= 1;
+    assert_ne!(wrong, keys.ticket);
+    allow.send(wrong).unwrap();
+    assert!(server.await.unwrap().is_err());
+    assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+    // Same exact nonces/ports/code cannot turn a cap3 packet into cap4,
+    // or replay a correctly typed cap4 packet under a new transcript.
+    let secret = PairCode::parse("00000000000000000000000000000000").unwrap();
+    let a = Keys::new(
+        &secret,
+        APPEARANCE_CAPABILITY,
+        (9000, 9001),
+        [1; 16],
+        [2; 16],
+    )
+    .unwrap();
+    let w = Keys::new(&secret, WORKFLOW_CAPABILITY, (9000, 9001), [1; 16], [2; 16]).unwrap();
+    let next = Keys::new(&secret, WORKFLOW_CAPABILITY, (9000, 9001), [9; 16], [2; 16]).unwrap();
+    let mut old = vec![APPEARANCE_PREVIEW_KIND, b'N'];
+    a.offer
+        .seal_in_place_append_tag(
+            aead::Nonce::assume_unique_for_key([0; 12]),
+            aead::Aad::from(&a.transcript(OFFER)),
+            &mut old,
+        )
+        .unwrap();
+    assert!(open(&w.offer, &w.transcript(OFFER), &mut old).is_err());
+    let mut typed = vec![WORKFLOW_REVIEW_KIND, b'N'];
+    w.offer
+        .seal_in_place_append_tag(
+            aead::Nonce::assume_unique_for_key([0; 12]),
+            aead::Aad::from(&w.transcript(OFFER)),
+            &mut typed,
+        )
+        .unwrap();
+    assert!(open(&next.offer, &next.transcript(OFFER), &mut typed).is_err());
+    // Old cap3 endpoint also refuses a new cap4 client, no fallback.
+    let host = Host::bind().await.unwrap();
+    let port = host.port().unwrap();
+    let key = PairCode::parse(host.private_display().as_str()).unwrap();
+    let (_allow, rx) = oneshot::channel();
+    let server = tokio::spawn(host.send_appearance(
+        Zeroizing::new("Night".into()),
+        rx,
+        CancellationToken::new(),
+        |_| panic!("wrong capability"),
+    ));
+    assert!(peer_cap(port, key, WORKFLOW_CAPABILITY).await.is_err());
+    assert!(server.await.unwrap().is_err());
+}
+
 #[cfg(windows)]
 #[tokio::test]
 #[ignore = "explicit hosted owned real WPF executable fixture only"]
 async fn appearance_cross_language_owned_studio() {
+    cross_language_owned_studio(false).await;
+}
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "explicit hosted owned real WPF executable fixture only"]
+async fn workflow_cross_language_owned_studio() {
+    cross_language_owned_studio(true).await;
+}
+#[cfg(windows)]
+async fn cross_language_owned_studio(workflow: bool) {
     use std::{
         fs,
         io::{self, BufRead, BufReader, Write},
@@ -823,20 +1008,33 @@ async fn appearance_cross_language_owned_studio() {
         std::env::var("RUNNER_ENVIRONMENT").as_deref(),
         Ok("github-hosted")
     );
-    let exe =
-        std::env::var("NEXORA_APPEARANCE_QA_STUDIO").expect("explicit exact built Studio path");
+    let exe = std::env::var(if workflow {
+        "NEXORA_WORKFLOW_QA_STUDIO"
+    } else {
+        "NEXORA_APPEARANCE_QA_STUDIO"
+    })
+    .expect("explicit exact built Studio path");
     let root = std::env::temp_dir().join(format!(
-        "NEXORA-aurora-appearance-{}",
+        "NEXORA-aurora-{}-{}",
+        if workflow { "workflow" } else { "appearance" },
         uuid::Uuid::new_v4().simple()
     ));
     assert!(plain_ancestors(root.parent().unwrap()) && !root.exists());
-    let mut session = Session::start_appearance("Синтетическая ночь", || {}).unwrap();
+    let mut session = if workflow {
+        Session::start_workflow("Синтетическое утро", || {}).unwrap()
+    } else {
+        Session::start_appearance("Синтетическая ночь", || {}).unwrap()
+    };
     let Event::Ready(port, code) = next(&session).await else {
         panic!("expected ready")
     };
     let mut child = Owned(
         Command::new(exe)
-            .arg("--qa-aurora-appearance-cross-hosted")
+            .arg(if workflow {
+                "--qa-aurora-workflow-cross-hosted"
+            } else {
+                "--qa-aurora-appearance-cross-hosted"
+            })
             .arg("--data-dir")
             .arg(&root)
             .stdin(Stdio::piped())
@@ -876,7 +1074,11 @@ async fn appearance_cross_language_owned_studio() {
     assert!(matches!(next(&session).await, Event::Sent));
     assert!(
         rx.recv_timeout(Duration::from_secs(12)).unwrap()
-            == "CROSS_APPEARANCE_STUDIO=EXACT_TYPED_PREVIEW_NO_APPLY"
+            == if workflow {
+                "CROSS_WORKFLOW_STUDIO=EXACT_TYPED_REVIEW_NO_RUN"
+            } else {
+                "CROSS_APPEARANCE_STUDIO=EXACT_TYPED_PREVIEW_NO_APPLY"
+            }
     );
     let until = Instant::now() + Duration::from_secs(12);
     loop {
@@ -890,11 +1092,17 @@ async fn appearance_cross_language_owned_studio() {
     assert!(plain_ancestors(&root));
     assert!(plain_file(&root.join("nexora.log"), 1024 * 1024));
     let log = fs::read_to_string(root.join("nexora.log")).unwrap();
-    assert!(log
-        .lines()
-        .any(|line| line.ends_with(" aurora_appearance_cross_studio_verified")));
+    assert!(log.lines().any(|line| line.ends_with(if workflow {
+        " aurora_workflow_cross_studio_verified"
+    } else {
+        " aurora_appearance_cross_studio_verified"
+    })));
     assert!(plain_file(
-        &root.join("aurora-appearance-cross-studio.png"),
+        &root.join(if workflow {
+            "aurora-workflow-cross-studio.png"
+        } else {
+            "aurora-appearance-cross-studio.png"
+        }),
         32 * 1024 * 1024
     ));
     // Only following verified normal process exit and bounded plain synthetic
@@ -902,6 +1110,13 @@ async fn appearance_cross_language_owned_studio() {
     // disposable hosted VM rather than recursively delete an uncertain path.
     remove_owned(&root).unwrap();
     assert!(!root.exists());
-    println!("AURORA_APPEARANCE_CROSS_STUDIO_CLEANUP=VERIFIED;exact_child;bounded_plain_scratch");
-    println!("AURORA_NEXORA_APPEARANCE_CROSS_STUDIO=PASS;actual_rust_session;actual_wpf_controls;visible_preview;no_apply;synthetic_only");
+    if workflow {
+        println!("AURORA_WORKFLOW_CROSS_STUDIO_CLEANUP=VERIFIED;exact_child;bounded_plain_scratch");
+        println!("AURORA_NEXORA_WORKFLOW_CROSS_STUDIO=PASS;actual_rust_session;actual_wpf_controls;visible_full_review;explicit_decline;synthetic_only");
+    } else {
+        println!(
+            "AURORA_APPEARANCE_CROSS_STUDIO_CLEANUP=VERIFIED;exact_child;bounded_plain_scratch"
+        );
+        println!("AURORA_NEXORA_APPEARANCE_CROSS_STUDIO=PASS;actual_rust_session;actual_wpf_controls;visible_preview;no_apply;synthetic_only");
+    }
 }
