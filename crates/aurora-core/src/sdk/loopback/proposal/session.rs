@@ -13,6 +13,7 @@ pub enum Event {
     Ready(u16, PrivateDisplay),
     Pending(Ticket),
     Received(Received),
+    Sent,
     Closed,
 }
 pub struct Session {
@@ -28,6 +29,18 @@ impl Drop for Session {
 }
 impl Session {
     pub fn start(wake: impl Fn() + Send + 'static) -> io::Result<Self> {
+        Self::start_owned(None, wake)
+    }
+    pub fn start_reply(text: &str, wake: impl Fn() + Send + 'static) -> io::Result<Self> {
+        if !valid_transfer_text(text) {
+            return Err(bad());
+        }
+        Self::start_owned(Some(Zeroizing::new(text.to_owned())), wake)
+    }
+    fn start_owned(
+        reply: Option<Zeroizing<String>>,
+        wake: impl Fn() + Send + 'static,
+    ) -> io::Result<Self> {
         let (tx, events) = mpsc::channel();
         let (allow, rx) = oneshot::channel();
         let cancel = CancellationToken::new();
@@ -40,8 +53,13 @@ impl Session {
                 runtime.block_on(async {
                     let host=tokio::select!{biased;_=token.cancelled()=>return Err(io::ErrorKind::Interrupted.into()),host=Host::bind()=>host?};
                     post(Event::Ready(host.port()?,PrivateDisplay(host.private_display())));
-                    let received=host.receive(rx,token.clone(),|ticket|post(Event::Pending(ticket))).await?;
-                    if !token.is_cancelled(){post(Event::Received(received));}
+                    let result=if let Some(text)=reply {
+                        host.send(text,rx,token.clone(),|ticket|post(Event::Pending(ticket))).await?;
+                        Event::Sent
+                    } else {
+                        Event::Received(host.receive(rx,token.clone(),|ticket|post(Event::Pending(ticket))).await?)
+                    };
+                    if !token.is_cancelled(){post(result);}
                     Ok(())
                 })
             })();

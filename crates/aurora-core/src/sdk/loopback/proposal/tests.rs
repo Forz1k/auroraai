@@ -2,22 +2,25 @@ use super::*;
 use tokio::time::{sleep, timeout};
 
 async fn peer(port: u16, code: PairCode) -> io::Result<(TcpStream, Keys)> {
+    peer_cap(port, code, CAPABILITY).await
+}
+async fn peer_cap(port: u16, code: PairCode, capability: u8) -> io::Result<(TcpStream, Keys)> {
     let mut socket = TcpStream::connect((wire::LOCAL, port)).await?;
     let p = wire::ports(&socket, false)?;
     let client = wire::random()?;
-    let mut hello = vec![CAPABILITY];
+    let mut hello = vec![capability];
     hello.extend_from_slice(&client);
     write(&mut socket, HELLO, &hello).await?;
     let challenge = read(&mut socket, CHALLENGE, 48, 48).await?;
     let host = challenge[..16].try_into().map_err(|_| bad())?;
     wire::verify(
         &code,
-        &transcript(CHALLENGE, p, &client, &host),
+        &transcript(capability, CHALLENGE, p, &client, &host),
         &challenge[16..],
     )?;
-    let proof = wire::tag(&code, &transcript(PROOF, p, &client, &host));
+    let proof = wire::tag(&code, &transcript(capability, PROOF, p, &client, &host));
     write(&mut socket, PROOF, proof.as_ref()).await?;
-    Ok((socket, Keys::new(&code, p, client, host)?))
+    Ok((socket, Keys::new(&code, capability, p, client, host)?))
 }
 async fn grant(socket: &mut TcpStream, keys: &Keys) -> io::Result<()> {
     let mut frame = read(socket, GRANT, TAG_BYTES + 1, TAG_BYTES + 1).await?;
@@ -233,7 +236,7 @@ async fn proposal_v2_actual_ui_session_forwards_text_only_and_owner_can_review_s
 #[tokio::test]
 async fn proposal_v2_frame_size_bound_and_same_ciphertext_different_role_rejected() {
     let key = PairCode::parse("11111111111111111111111111111111").unwrap();
-    let keys = Keys::new(&key, (9000, 9001), [1; 16], [2; 16]).unwrap();
+    let keys = Keys::new(&key, CAPABILITY, (9000, 9001), [1; 16], [2; 16]).unwrap();
     let mut ciphertext = vec![1];
     keys.grant
         .seal_in_place_append_tag(
@@ -254,7 +257,7 @@ async fn proposal_v2_frame_size_bound_and_same_ciphertext_different_role_rejecte
 #[test]
 fn proposal_v2_replay_cannot_cross_role_nonce_or_port_transcript() {
     let secret = PairCode::parse("22222222222222222222222222222222").unwrap();
-    let original = Keys::new(&secret, (9000, 9001), [1; 16], [2; 16]).unwrap();
+    let original = Keys::new(&secret, CAPABILITY, (9000, 9001), [1; 16], [2; 16]).unwrap();
     let mut sealed = b"fixture".to_vec();
     original
         .offer
@@ -270,7 +273,7 @@ fn proposal_v2_replay_cannot_cross_role_nonce_or_port_transcript() {
         ((9000, 9001), [3; 16], [2; 16]),
         ((9000, 9001), [1; 16], [3; 16]),
     ] {
-        let different = Keys::new(&secret, ports, c, h).unwrap();
+        let different = Keys::new(&secret, CAPABILITY, ports, c, h).unwrap();
         let mut replay = sealed.clone();
         assert!(open(&different.offer, &different.transcript(OFFER), &mut replay).is_err());
     }
@@ -306,4 +309,238 @@ fn proposal_v2_received_expiry_denies_delayed_owner_text_access() {
     };
     assert!(expired.valid_for().is_zero());
     assert!(expired.text().is_none());
+}
+
+#[tokio::test]
+async fn reply_requires_its_own_capability_ticket_and_one_receipt() {
+    let host = Host::bind().await.unwrap();
+    let port = host.port().unwrap();
+    let code = PairCode::parse(host.private_display().as_str()).unwrap();
+    let (allow, rx) = oneshot::channel();
+    let (notice, pending) = oneshot::channel();
+    let task = tokio::spawn(host.send(
+        Zeroizing::new("Синтетический текст /shutdown".into()),
+        rx,
+        CancellationToken::new(),
+        |t| {
+            let _ = notice.send(t);
+        },
+    ));
+    let (mut client, keys) = peer_cap(port, code, REPLY_CAPABILITY).await.unwrap();
+    let ticket = pending.await.unwrap();
+    assert_eq!(ticket, keys.ticket);
+    let mut byte = [0];
+    assert!(timeout(Duration::from_millis(30), client.peek(&mut byte))
+        .await
+        .is_err());
+    allow.send(ticket).unwrap();
+    grant(&mut client, &keys).await.unwrap();
+    let mut envelope = read(
+        &mut client,
+        OFFER,
+        TAG_BYTES + 1,
+        TAG_BYTES + MAX_INPUT_BYTES,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        open(&keys.offer, &keys.transcript(OFFER), &mut envelope).unwrap(),
+        "Синтетический текст /shutdown".as_bytes()
+    );
+    seal_write(
+        &mut client,
+        RECEIPT,
+        &keys.receipt,
+        &keys.transcript(RECEIPT),
+        &[1],
+    )
+    .await
+    .unwrap();
+    task.await.unwrap().unwrap();
+    assert_eq!(client.read(&mut byte).await.unwrap(), 0);
+    assert!(TcpStream::connect((wire::LOCAL, port)).await.is_err());
+}
+#[tokio::test]
+async fn reply_wrong_direction_cannot_authenticate() {
+    let host = Host::bind().await.unwrap();
+    let port = host.port().unwrap();
+    let code = PairCode::parse(host.private_display().as_str()).unwrap();
+    let (_allow, rx) = oneshot::channel();
+    let task = tokio::spawn(host.send(
+        Zeroizing::new("fixture".into()),
+        rx,
+        CancellationToken::new(),
+        |_| panic!("no owner ticket expected"),
+    ));
+    assert!(peer(port, code).await.is_err());
+    assert!(task.await.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn reply_v2_session_owner_decision_and_revocation() {
+    for approve in [false, true] {
+        let mut session = Session::start_reply("Синтетический ответ /shutdown", || {}).unwrap();
+        let Event::Ready(port, code) = next(&session).await else {
+            panic!("expected ready")
+        };
+        let (mut client, keys) = peer_cap(
+            port,
+            PairCode::parse(code.text()).unwrap(),
+            REPLY_CAPABILITY,
+        )
+        .await
+        .unwrap();
+        let Event::Pending(ticket) = next(&session).await else {
+            panic!("expected pending")
+        };
+        assert_eq!(ticket, keys.ticket);
+        let mut b = [0];
+        assert!(timeout(Duration::from_millis(30), client.peek(&mut b))
+            .await
+            .is_err());
+        if !approve {
+            drop(session);
+            assert_eq!(
+                timeout(Duration::from_secs(2), client.read(&mut b))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+            continue;
+        }
+        assert!(session.allow(ticket));
+        assert!(!session.allow(ticket));
+        grant(&mut client, &keys).await.unwrap();
+        let mut envelope = read(
+            &mut client,
+            OFFER,
+            TAG_BYTES + 1,
+            TAG_BYTES + MAX_INPUT_BYTES,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            open(&keys.offer, &keys.transcript(OFFER), &mut envelope).unwrap(),
+            "Синтетический ответ /shutdown".as_bytes()
+        );
+        seal_write(
+            &mut client,
+            RECEIPT,
+            &keys.receipt,
+            &keys.transcript(RECEIPT),
+            &[1],
+        )
+        .await
+        .unwrap();
+        assert!(matches!(next(&session).await, Event::Sent));
+    }
+    assert!(Session::start_reply("", || {}).is_err());
+    assert!(Session::start_reply(&"x".repeat(2049), || {}).is_err());
+}
+
+#[tokio::test]
+#[ignore = "explicit owned cross-language C# fixture only"]
+async fn reply_cross_language_owned_client() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::{Child, Command, Stdio},
+        sync::mpsc,
+    };
+    struct Owned(Child);
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let dotnet = std::env::var("NEXORA_PROPOSAL_QA_DOTNET").expect("explicit test runtime path");
+    let dll = std::env::var("NEXORA_PROPOSAL_QA_DLL").expect("explicit test-only fixture path");
+    let mut session = Session::start_reply("Синтетический ответ /shutdown", || {}).unwrap();
+    let Event::Ready(port, code) = next(&session).await else {
+        panic!("expected ready")
+    };
+    let mut child = Owned(
+        Command::new(dotnet)
+            .arg(dll)
+            .arg("--owned-reply-interop")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    // Test-owned secret over private pipes only. Never log the input or child buffers.
+    let mut input = child.0.stdin.take().unwrap();
+    writeln!(input, "{}\n{}", code.text(), port).unwrap();
+    drop(input);
+    drop(code);
+    let output = child.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let Event::Pending(ticket) = next(&session).await else {
+        panic!("expected pending")
+    };
+    let compared = rx.recv_timeout(Duration::from_secs(4)).unwrap();
+    assert!(compared == format!("TICKET={}", ticket.label()));
+    assert!(session.allow(ticket));
+    assert!(matches!(next(&session).await, Event::Sent));
+    assert!(
+        rx.recv_timeout(Duration::from_secs(4)).unwrap() == "CROSS_REPLY_CLIENT=EXACT_INERT_TEXT"
+    );
+    let stop = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            assert!(status.success());
+            break;
+        }
+        assert!(Instant::now() < stop);
+        sleep(Duration::from_millis(20)).await;
+    }
+    println!("AURORA_NEXORA_REPLY_CROSS_LANGUAGE=PASS;session=actual_rust;client=actual_csharp;fixture=synthetic;provider=NOT_RUN");
+}
+
+#[tokio::test]
+async fn reply_wrong_owner_ticket_does_not_send_and_capability_replay_fails() {
+    let host = Host::bind().await.unwrap();
+    let port = host.port().unwrap();
+    let code = PairCode::parse(host.private_display().as_str()).unwrap();
+    let (allow, rx) = oneshot::channel();
+    let (notice, pending) = oneshot::channel();
+    let task = tokio::spawn(host.send(
+        Zeroizing::new("fixture".into()),
+        rx,
+        CancellationToken::new(),
+        |t| {
+            let _ = notice.send(t);
+        },
+    ));
+    let (mut client, keys) = peer_cap(port, code, REPLY_CAPABILITY).await.unwrap();
+    let mut wrong = pending.await.unwrap();
+    wrong.0[0] ^= 1;
+    assert_ne!(wrong, keys.ticket);
+    allow.send(wrong).unwrap();
+    assert!(task.await.unwrap().is_err());
+    assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
+
+    let secret = PairCode::parse("00000000000000000000000000000000").unwrap();
+    let proposal = Keys::new(&secret, CAPABILITY, (9000, 9001), [1; 16], [2; 16]).unwrap();
+    let reply = Keys::new(&secret, REPLY_CAPABILITY, (9000, 9001), [1; 16], [2; 16]).unwrap();
+    let mut ciphertext = b"fixture".to_vec();
+    proposal
+        .offer
+        .seal_in_place_append_tag(
+            aead::Nonce::assume_unique_for_key([0; 12]),
+            aead::Aad::from(&proposal.transcript(OFFER)),
+            &mut ciphertext,
+        )
+        .unwrap();
+    // Same ephemeral key, nonce, ports and role cannot cross proposal/reply domains.
+    assert!(open(&reply.offer, &reply.transcript(OFFER), &mut ciphertext).is_err());
 }
