@@ -442,6 +442,9 @@ async fn reply_v2_session_owner_decision_and_revocation() {
 #[tokio::test]
 #[ignore = "explicit owned cross-language C# fixture only"]
 async fn reply_cross_language_owned_client() {
+    cross_language_owned_client(false).await;
+}
+async fn cross_language_owned_client(appearance: bool) {
     use std::{
         io::{BufRead, BufReader, Write},
         process::{Child, Command, Stdio},
@@ -456,14 +459,22 @@ async fn reply_cross_language_owned_client() {
     }
     let dotnet = std::env::var("NEXORA_PROPOSAL_QA_DOTNET").expect("explicit test runtime path");
     let dll = std::env::var("NEXORA_PROPOSAL_QA_DLL").expect("explicit test-only fixture path");
-    let mut session = Session::start_reply("Синтетический ответ /shutdown", || {}).unwrap();
+    let mut session = if appearance {
+        Session::start_appearance("Синтетическая ночь", || {}).unwrap()
+    } else {
+        Session::start_reply("Синтетический ответ /shutdown", || {}).unwrap()
+    };
     let Event::Ready(port, code) = next(&session).await else {
         panic!("expected ready")
     };
     let mut child = Owned(
         Command::new(dotnet)
             .arg(dll)
-            .arg("--owned-reply-interop")
+            .arg(if appearance {
+                "--owned-appearance-interop"
+            } else {
+                "--owned-reply-interop"
+            })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -492,7 +503,12 @@ async fn reply_cross_language_owned_client() {
     assert!(session.allow(ticket));
     assert!(matches!(next(&session).await, Event::Sent));
     assert!(
-        rx.recv_timeout(Duration::from_secs(4)).unwrap() == "CROSS_REPLY_CLIENT=EXACT_INERT_TEXT"
+        rx.recv_timeout(Duration::from_secs(4)).unwrap()
+            == if appearance {
+                "CROSS_APPEARANCE_CLIENT=EXACT_TYPED_NAME"
+            } else {
+                "CROSS_REPLY_CLIENT=EXACT_INERT_TEXT"
+            }
     );
     let stop = Instant::now() + Duration::from_secs(3);
     loop {
@@ -503,7 +519,11 @@ async fn reply_cross_language_owned_client() {
         assert!(Instant::now() < stop);
         sleep(Duration::from_millis(20)).await;
     }
-    println!("AURORA_NEXORA_REPLY_CROSS_LANGUAGE=PASS;session=actual_rust;client=actual_csharp;fixture=synthetic;provider=NOT_RUN");
+    if appearance {
+        println!("AURORA_NEXORA_APPEARANCE_CROSS_LANGUAGE=PASS;session=actual_rust;client=actual_csharp;fixture=synthetic;provider=NOT_RUN");
+    } else {
+        println!("AURORA_NEXORA_REPLY_CROSS_LANGUAGE=PASS;session=actual_rust;client=actual_csharp;fixture=synthetic;provider=NOT_RUN");
+    }
 }
 
 #[tokio::test]
@@ -543,4 +563,345 @@ async fn reply_wrong_owner_ticket_does_not_send_and_capability_replay_fails() {
         .unwrap();
     // Same ephemeral key, nonce, ports and role cannot cross proposal/reply domains.
     assert!(open(&reply.offer, &reply.transcript(OFFER), &mut ciphertext).is_err());
+}
+
+#[tokio::test]
+async fn appearance_v2_typed_offer_requires_exact_ticket_and_closes() {
+    for approve in [false, true] {
+        let mut session = Session::start_appearance("Синтетическая ночь", || {}).unwrap();
+        let Event::Ready(port, code) = next(&session).await else {
+            panic!("expected ready")
+        };
+        let (mut client, keys) = peer_cap(
+            port,
+            PairCode::parse(code.text()).unwrap(),
+            APPEARANCE_CAPABILITY,
+        )
+        .await
+        .unwrap();
+        let Event::Pending(ticket) = next(&session).await else {
+            panic!("pending")
+        };
+        assert_eq!(ticket, keys.ticket);
+        assert!(timeout(Duration::from_millis(30), client.peek(&mut [0]))
+            .await
+            .is_err());
+        assert!(TcpStream::connect((wire::LOCAL, port)).await.is_err());
+        if !approve {
+            drop(session);
+            assert_eq!(
+                timeout(Duration::from_secs(2), client.read(&mut [0]))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+            continue;
+        }
+        assert!(session.allow(ticket));
+        assert!(!session.allow(ticket));
+        grant(&mut client, &keys).await.unwrap();
+        let mut envelope = read(
+            &mut client,
+            OFFER,
+            TAG_BYTES + 2,
+            TAG_BYTES + 1 + MAX_APPEARANCE_NAME_BYTES,
+        )
+        .await
+        .unwrap();
+        let payload = open(&keys.offer, &keys.transcript(OFFER), &mut envelope).unwrap();
+        assert_eq!(payload[0], APPEARANCE_PREVIEW_KIND);
+        assert_eq!(&payload[1..], "Синтетическая ночь".as_bytes());
+        seal_write(
+            &mut client,
+            RECEIPT,
+            &keys.receipt,
+            &keys.transcript(RECEIPT),
+            &[1],
+        )
+        .await
+        .unwrap();
+        assert!(matches!(next(&session).await, Event::Sent));
+        assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
+    }
+    for name in [
+        "",
+        " ",
+        "x\ny",
+        "x\t",
+        "x\u{202e}",
+        "x\u{0600}",
+        "x\u{110bd}",
+        "x\u{e0001}",
+        &"x".repeat(129),
+        &"я".repeat(97),
+    ] {
+        assert!(!valid_appearance_name(name));
+        assert!(Session::start_appearance(name, || {}).is_err());
+    }
+    assert!(valid_appearance_name(&"я".repeat(96)));
+}
+
+#[tokio::test]
+async fn appearance_v2_refuses_reply_and_proposal_and_wrong_owner() {
+    for wrong_cap in [CAPABILITY, REPLY_CAPABILITY] {
+        let host = Host::bind().await.unwrap();
+        let port = host.port().unwrap();
+        let code = PairCode::parse(host.private_display().as_str()).unwrap();
+        let (_allow, rx) = oneshot::channel();
+        let task = tokio::spawn(host.send_appearance(
+            Zeroizing::new("Night".into()),
+            rx,
+            CancellationToken::new(),
+            |_| panic!("wrong capability"),
+        ));
+        assert!(peer_cap(port, code, wrong_cap).await.is_err());
+        assert!(task.await.unwrap().is_err());
+    }
+    let host = Host::bind().await.unwrap();
+    let port = host.port().unwrap();
+    let code = PairCode::parse(host.private_display().as_str()).unwrap();
+    let (allow, rx) = oneshot::channel();
+    let (notice, pending) = oneshot::channel();
+    let task = tokio::spawn(host.send_appearance(
+        Zeroizing::new("Night".into()),
+        rx,
+        CancellationToken::new(),
+        |t| {
+            let _ = notice.send(t);
+        },
+    ));
+    let (mut peer, keys) = peer_cap(port, code, APPEARANCE_CAPABILITY).await.unwrap();
+    let mut wrong = pending.await.unwrap();
+    wrong.0[0] ^= 1;
+    assert_ne!(wrong, keys.ticket);
+    allow.send(wrong).unwrap();
+    assert!(task.await.unwrap().is_err());
+    assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+    // Same exact nonces/ports/code cannot turn a reply into a typed proposal.
+    let secret = PairCode::parse("00000000000000000000000000000000").unwrap();
+    let reply = Keys::new(&secret, REPLY_CAPABILITY, (9000, 9001), [1; 16], [2; 16]).unwrap();
+    let appearance = Keys::new(
+        &secret,
+        APPEARANCE_CAPABILITY,
+        (9000, 9001),
+        [1; 16],
+        [2; 16],
+    )
+    .unwrap();
+    let mut cipher = b"fixture".to_vec();
+    reply
+        .offer
+        .seal_in_place_append_tag(
+            aead::Nonce::assume_unique_for_key([0; 12]),
+            aead::Aad::from(&reply.transcript(OFFER)),
+            &mut cipher,
+        )
+        .unwrap();
+    assert!(open(
+        &appearance.offer,
+        &appearance.transcript(OFFER),
+        &mut cipher
+    )
+    .is_err());
+}
+
+#[tokio::test]
+#[ignore = "explicit owned cross-language C# fixture only"]
+async fn appearance_cross_language_owned_client() {
+    cross_language_owned_client(true).await;
+}
+
+#[tokio::test]
+async fn appearance_v2_owner_deadline_and_transcript_replay() {
+    let mut host = Host::bind().await.unwrap();
+    host.until = Instant::now() + Duration::from_secs(1);
+    let port = host.port().unwrap();
+    let key = PairCode::parse(host.private_display().as_str()).unwrap();
+    let (_allow, rx) = oneshot::channel();
+    let (notice, pending) = oneshot::channel();
+    let task = tokio::spawn(host.send_appearance(
+        Zeroizing::new("Night".into()),
+        rx,
+        CancellationToken::new(),
+        |t| {
+            let _ = notice.send(t);
+        },
+    ));
+    let (mut client, keys) = peer_cap(port, key, APPEARANCE_CAPABILITY).await.unwrap();
+    assert_eq!(pending.await.unwrap(), keys.ticket);
+    assert!(task.await.unwrap().is_err());
+    assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
+    let secret = PairCode::parse("00000000000000000000000000000000").unwrap();
+    let first = Keys::new(
+        &secret,
+        APPEARANCE_CAPABILITY,
+        (9000, 9001),
+        [1; 16],
+        [2; 16],
+    )
+    .unwrap();
+    let next = Keys::new(
+        &secret,
+        APPEARANCE_CAPABILITY,
+        (9000, 9001),
+        [9; 16],
+        [2; 16],
+    )
+    .unwrap();
+    let mut ciphertext = vec![APPEARANCE_PREVIEW_KIND, b'N'];
+    first
+        .offer
+        .seal_in_place_append_tag(
+            aead::Nonce::assume_unique_for_key([0; 12]),
+            aead::Aad::from(&first.transcript(OFFER)),
+            &mut ciphertext,
+        )
+        .unwrap();
+    assert!(open(&next.offer, &next.transcript(OFFER), &mut ciphertext).is_err());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "explicit hosted owned real WPF executable fixture only"]
+async fn appearance_cross_language_owned_studio() {
+    use std::{
+        fs,
+        io::{self, BufRead, BufReader, Write},
+        os::windows::fs::MetadataExt,
+        path::Path,
+        process::{Child, Command, Stdio},
+        sync::mpsc,
+    };
+    fn plain_ancestors(path: &Path) -> bool {
+        path.ancestors().all(|p| {
+            fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0)
+        })
+    }
+    fn plain_file(path: &Path, max_bytes: u64) -> bool {
+        fs::symlink_metadata(path)
+            .is_ok_and(|m| m.is_file() && m.file_attributes() & 0x400 == 0 && m.len() <= max_bytes)
+    }
+    fn remove_owned(root: &Path) -> io::Result<()> {
+        if !root.exists() {
+            return Ok(());
+        }
+        if !plain_ancestors(root)
+            || fs::canonicalize(root.parent().unwrap())? != fs::canonicalize(std::env::temp_dir())?
+        {
+            return Err(io::Error::other("redirected fixture ancestor"));
+        }
+        let mut directories = vec![root.to_owned()];
+        let mut count = 0;
+        while let Some(dir) = directories.pop() {
+            for entry in fs::read_dir(dir)? {
+                count += 1;
+                let entry = entry?;
+                let meta = fs::symlink_metadata(entry.path())?;
+                if count > 100_000 || meta.file_attributes() & 0x400 != 0 {
+                    return Err(io::Error::other("redirected or oversized fixture"));
+                }
+                if meta.is_dir() {
+                    directories.push(entry.path());
+                }
+            }
+        }
+        fs::remove_dir_all(root)
+    }
+    struct Owned(Child);
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            if self.0.try_wait().ok().flatten().is_none() {
+                let _ = self.0.kill();
+                // Only this held child, never a process-name/PID sweep.
+                let _ = self.0.wait();
+            }
+        }
+    }
+    assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+        Ok("github-hosted")
+    );
+    let exe =
+        std::env::var("NEXORA_APPEARANCE_QA_STUDIO").expect("explicit exact built Studio path");
+    let root = std::env::temp_dir().join(format!(
+        "NEXORA-aurora-appearance-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    assert!(plain_ancestors(root.parent().unwrap()) && !root.exists());
+    let mut session = Session::start_appearance("Синтетическая ночь", || {}).unwrap();
+    let Event::Ready(port, code) = next(&session).await else {
+        panic!("expected ready")
+    };
+    let mut child = Owned(
+        Command::new(exe)
+            .arg("--qa-aurora-appearance-cross-hosted")
+            .arg("--data-dir")
+            .arg(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let mut input = child.0.stdin.take().unwrap();
+    writeln!(input, "{}\n{}", code.text(), port).unwrap();
+    drop(input);
+    drop(code);
+    let output = child.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let until = Instant::now() + Duration::from_secs(30);
+    let ticket = loop {
+        if let Some(e) = session.poll() {
+            if let Event::Pending(ticket) = e {
+                break ticket;
+            }
+            panic!("owned WPF failed to reach comparison");
+        }
+        assert!(Instant::now() < until);
+        sleep(Duration::from_millis(20)).await;
+    };
+    assert!(
+        rx.recv_timeout(Duration::from_secs(5)).unwrap() == format!("TICKET={}", ticket.label())
+    );
+    assert!(session.allow(ticket));
+    assert!(matches!(next(&session).await, Event::Sent));
+    assert!(
+        rx.recv_timeout(Duration::from_secs(12)).unwrap()
+            == "CROSS_APPEARANCE_STUDIO=EXACT_TYPED_PREVIEW_NO_APPLY"
+    );
+    let until = Instant::now() + Duration::from_secs(12);
+    loop {
+        if let Some(exit) = child.0.try_wait().unwrap() {
+            assert!(exit.success());
+            break;
+        }
+        assert!(Instant::now() < until);
+        sleep(Duration::from_millis(20)).await;
+    }
+    assert!(plain_ancestors(&root));
+    assert!(plain_file(&root.join("nexora.log"), 1024 * 1024));
+    let log = fs::read_to_string(root.join("nexora.log")).unwrap();
+    assert!(log
+        .lines()
+        .any(|line| line.ends_with(" aurora_appearance_cross_studio_verified")));
+    assert!(plain_file(
+        &root.join("aurora-appearance-cross-studio.png"),
+        32 * 1024 * 1024
+    ));
+    // Only following verified normal process exit and bounded plain synthetic
+    // scratch. Failure intentionally leaves stopped-fixture evidence on the
+    // disposable hosted VM rather than recursively delete an uncertain path.
+    remove_owned(&root).unwrap();
+    assert!(!root.exists());
+    println!("AURORA_APPEARANCE_CROSS_STUDIO_CLEANUP=VERIFIED;exact_child;bounded_plain_scratch");
+    println!("AURORA_NEXORA_APPEARANCE_CROSS_STUDIO=PASS;actual_rust_session;actual_wpf_controls;visible_preview;no_apply;synthetic_only");
 }

@@ -54,6 +54,7 @@ struct Desktop {
     active: Option<Task>,
     conversation_offer: Option<conversation_v2::Offer>,
     proposal_panel: proposal::Panel,
+    appearance_open: bool,
     conversation_input: String,
     conversation_result: String,
     conversation_status: String,
@@ -129,6 +130,7 @@ impl Desktop {
             active: None,
             conversation_offer: None,
             proposal_panel: proposal::Panel::default(),
+            appearance_open: false,
             conversation_input: String::new(),
             conversation_result: String::new(),
             conversation_status: String::new(),
@@ -1008,8 +1010,27 @@ impl eframe::App for Desktop {
                 .once_voice
                 .completed_reply()
                 .is_some_and(aurora_core::sdk::loopback::proposal::valid_transfer_text);
+        // Focus may move to the paired NEXORA window; minimization/close and
+        // incompatible local state instead revoke the separate appearance mode.
+        let appearance_scope = !self.busy()
+            && !self.once_voice.active()
+            && self.once_voice_start.is_none()
+            && !self.onboarding
+            && self.conversation_offer.is_none()
+            && self.profile != Profile::Gaming
+            && self.game_active == Some(false)
+            && !ctx.input(|i| {
+                i.viewport().minimized.unwrap_or(false) || i.viewport().close_requested()
+            });
+        let appearance_ready = appearance_scope
+            && self.appearance_open
+            && self.mic.is_none()
+            && self.audio.mic == Mic::Off;
+        if !self.appearance_open || !appearance_scope {
+            self.proposal_panel.close_appearance();
+        }
         self.proposal_panel
-            .poll(proposal_enabled, reply_enabled, ctx);
+            .poll(proposal_enabled, reply_enabled, appearance_ready, ctx);
         let shortcuts = egui::Modifiers {
             ctrl: true,
             shift: true,
@@ -1101,6 +1122,16 @@ impl eframe::App for Desktop {
                     if self.view_error { ui.colored_label(C::LIGHT_RED, "Оформление не прочитано или не сохранено; неизвестные настройки не перезаписаны."); }
                     if self.prefs_error { ui.colored_label(C::LIGHT_RED, "Настройки не прочитаны или не сохранены. Профиль действует в этом окне."); }
                 });
+                if ui.add_enabled(appearance_scope,egui::Button::new("NEXORA · локальный сценарий…")).clicked(){self.appearance_open=true;}
+                let local_preview = (self.prefs.style==Style::Preview).then_some(self.preview_text.as_str());
+                let transfer_ready=appearance_scope && self.mic.is_none() && self.audio.mic==Mic::Off;
+                let panel=&mut self.proposal_panel;
+                let mut open=self.appearance_open;
+                egui::Window::new("NEXORA · локальный сценарий").open(&mut open).default_width(430.).vscroll(true).show(ctx,|ui|{
+                    panel.appearance_ui(ui,appearance_scope,transfer_ready,local_preview);
+                });
+                self.appearance_open=open;
+                if !open{self.proposal_panel.close_appearance();}
                 if ui.button("Игровая диагностика…").clicked(){self.game_open=true;}
                 let mut game_cmd=None;
                 let busy=self.busy();
@@ -1456,6 +1487,12 @@ impl eframe::App for Desktop {
     }
 }
 fn main() -> eframe::Result {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--qa-nexora-appearance-render-hosted"))
+    {
+        std::process::exit(proposal::hosted_appearance_render());
+    }
     let _installed_lease = aurora_layout::hold_or_exit();
     if let Some(code) = aurora_vision::dispatch_worker() {
         std::process::exit(code)
