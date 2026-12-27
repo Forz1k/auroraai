@@ -1,0 +1,98 @@
+name: Aurora typed local appearance proposal
+on:
+  push:
+    branches: [feature/nexora-appearance-preview, feature/nexora-appearance-v52]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup component add rustfmt
+      - run: cargo fmt --all -- --check
+      - run: cargo test --locked -p aurora-core sdk::loopback -- --nocapture
+      - run: cargo test --locked -p aurora --bin aurora-desktop appearance_ui_explicit_copy_start_and_cancel -- --nocapture
+      - run: cargo build --locked -p aurora --bin aurora-desktop
+      - name: Owned native panel visual (optional platform render evidence)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_EVENT_NAME -ne 'push' -or $env:GITHUB_REPOSITORY -cne 'Forz1k/auroraai' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or (git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'Exact isolated hosted checkout required'}
+          $temp=[IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
+          $root=Join-Path $temp ('NEXORA-aurora-render-'+[Guid]::NewGuid().ToString('N'))
+          function RequirePlainAncestors([string]$path){
+            for($part=[IO.DirectoryInfo]::new($path);$null -ne $part;$part=$part.Parent){
+              if(!$part.Exists -or ($part.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Missing or redirected fixture ancestor'}
+            }
+          }
+          function RequireOwnReceipt([string]$path){
+            RequirePlainAncestors $root
+            if(!(Test-Path -LiteralPath $path -PathType Leaf) -or ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Missing or redirected fixture receipt'}
+          }
+          function RequireNoProductProcess {
+            if(@(Get-Process -Name aurora-desktop -ErrorAction SilentlyContinue).Count){throw 'Unexpected product process in disposable fixture'}
+          }
+          RequirePlainAncestors $temp
+          RequireNoProductProcess
+          if(Test-Path -LiteralPath $root){throw 'Fixture already exists'}
+          $exe=(Resolve-Path 'target/debug/aurora-desktop.exe').Path
+          New-Item -ItemType Directory -Path evidence -Force | Out-Null
+          $p=Start-Process -FilePath $exe -ArgumentList @('--qa-nexora-appearance-render-hosted',('"'+$root+'"')) -PassThru
+          try {
+            if(!$p.WaitForExit(30000)){
+              Write-Output 'AURORA_APPEARANCE_NATIVE_RENDER=NOT_RUN;native startup/capture timeout'
+              return
+            }
+            $report=Join-Path $root 'aurora-appearance-native.json'
+            if($p.ExitCode -ne 0 -or !(Test-Path -LiteralPath $report)) {throw "Owned render fixture failed: $($p.ExitCode)"}
+            RequireOwnReceipt $report
+            $r=Get-Content -Raw -LiteralPath $report | ConvertFrom-Json
+            Copy-Item -LiteralPath $report -Destination evidence
+            if($r.status -eq 'FAIL'){throw "Native render actual failure: $($r.reason)"}
+            if($r.status -eq 'PASS'){
+              if($r.listener -ne $false -or $r.provider -ne $false -or $r.mic -ne $false -or !$r.synthetic_only -or !$r.same_production_panel -or $r.physical -ne $false){throw 'Render escaped synthetic scope'}
+              $image=Join-Path $root 'aurora-appearance-native.ppm'
+              RequireOwnReceipt $image
+              Copy-Item -LiteralPath $image -Destination evidence
+              Get-FileHash -LiteralPath $image -Algorithm SHA256
+              Write-Output 'AURORA_APPEARANCE_NATIVE_RENDER=PASS;actual owned pre-start eframe framebuffer;no session or token'
+            } elseif($r.status -eq 'NOT_RUN') { Write-Output "AURORA_APPEARANCE_NATIVE_RENDER=NOT_RUN;$($r.reason)" }
+            else {throw 'Unexpected renderer status'}
+          } finally {
+            if(!$p.HasExited){$p.Kill();if(!$p.WaitForExit(5000)){throw 'Owned QA process still running'}}
+            $p.Dispose()
+            RequireNoProductProcess
+            if(Test-Path -LiteralPath $root){
+              RequirePlainAncestors $root
+              $stack=[Collections.Generic.Stack[string]]::new()
+              $stack.Push($root);$count=0
+              while($stack.Count){
+                foreach($item in Get-ChildItem -LiteralPath ($stack.Pop()) -Force){
+                  $count++
+                  if($count -gt 100000 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Refuse cleanup of redirected/oversized owned fixture'}
+                  if($item.PSIsContainer){$stack.Push($item.FullName)}
+                }
+              }
+              [IO.Directory]::Delete($root,$true)
+            }
+            if(Test-Path -LiteralPath $root){throw 'Owned fixture remains'}
+            Write-Output 'AURORA_APPEARANCE_NATIVE_CLEANUP=VERIFIED;exact_owned_process;bounded_plain_scratch'
+          }
+      - name: Exact provenance
+        shell: pwsh
+        run: |
+          $p=[ordered]@{commit=$env:GITHUB_SHA;tree=(git rev-parse 'HEAD^{tree}').Trim();rust=(rustc --version);run=$env:GITHUB_RUN_ID;runner=$env:ImageVersion;physical=$false;provider='NOT_RUN';microphone='NOT_RUN'}
+          Write-Output ('AURORA_APPEARANCE_PROVENANCE='+($p|ConvertTo-Json -Compress))
+      # Synthetic pre-start visual only. No executable, installer, profile, code,
+      # ticket, transcript or arbitrary user data in artifacts.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: aurora-appearance-synthetic-native-visual
+          path: evidence/
+          if-no-files-found: ignore
+          retention-days: 1

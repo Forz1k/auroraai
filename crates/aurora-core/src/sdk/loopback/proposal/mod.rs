@@ -22,9 +22,29 @@ pub fn valid_transfer_text(text: &str) -> bool {
     conversation_v2::valid_text(text)
 }
 
+/// One scenario lookup key, never free-form instructions or an action list.
+/// The receiver additionally requires a unique exact normalized local catalog name.
+pub const MAX_APPEARANCE_NAME_BYTES: usize = 192;
+pub const MAX_APPEARANCE_NAME_UNITS: usize = 128;
+pub fn valid_appearance_name(name: &str) -> bool {
+    name.len() <= MAX_APPEARANCE_NAME_BYTES
+        && name.encode_utf16().count() <= MAX_APPEARANCE_NAME_UNITS
+        && !name.contains('\n')
+        && conversation_v2::valid_text(name)
+        // Conservative additional Cf exclusions (Unicode 15 + reserved extension
+        // ranges of Egyptian format controls). The .NET receiver independently
+        // refuses every Format/Control/LineSeparator/ParagraphSeparator category.
+        && name.chars().all(|c| !matches!(u32::from(c),
+            0x0600..=0x0605 | 0x06dd | 0x070f | 0x0890..=0x0891 | 0x08e2 |
+            0xfff9..=0xfffb | 0x110bd | 0x110cd | 0x13430..=0x1345f |
+            0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a | 0xe0001 | 0xe0020..=0xe007f))
+}
+
 const VERSION: u8 = 2;
 const CAPABILITY: u8 = 1; // deliver a text proposal, never authorize inference
 const REPLY_CAPABILITY: u8 = 2; // receive exactly one pre-existing text, never inference
+const APPEARANCE_CAPABILITY: u8 = 3; // one typed named-appearance preview offer, never apply
+const APPEARANCE_PREVIEW_KIND: u8 = 1;
 const HELLO: u8 = 1;
 const CHALLENGE: u8 = 2;
 const PROOF: u8 = 3;
@@ -138,8 +158,38 @@ impl Host {
         if !conversation_v2::valid_text(&text) {
             return Err(bad());
         }
+        self.send_payload(REPLY_CAPABILITY, text.as_bytes(), allowed, cancel, pending)
+            .await
+    }
+
+    async fn send_appearance(
+        self,
+        name: Zeroizing<String>,
+        allowed: oneshot::Receiver<Ticket>,
+        cancel: CancellationToken,
+        pending: impl FnOnce(Ticket),
+    ) -> io::Result<()> {
+        if !valid_appearance_name(&name) {
+            return Err(bad());
+        }
+        let mut payload = Zeroizing::new(Vec::with_capacity(name.len() + 1));
+        payload.push(APPEARANCE_PREVIEW_KIND);
+        payload.extend_from_slice(name.as_bytes());
+        self.send_payload(APPEARANCE_CAPABILITY, &payload, allowed, cancel, pending)
+            .await
+    }
+
+    // Exactly one immutable payload supplied by a typed, explicit owner UI action.
+    async fn send_payload(
+        self,
+        capability: u8,
+        payload: &[u8],
+        allowed: oneshot::Receiver<Ticket>,
+        cancel: CancellationToken,
+        pending: impl FnOnce(Ticket),
+    ) -> io::Result<()> {
         let (mut socket, keys, until) = self
-            .authorize(REPLY_CAPABILITY, allowed, &cancel, pending)
+            .authorize(capability, allowed, &cancel, pending)
             .await?;
         macro_rules! guard {
             ($d:expr,$f:expr) => {
@@ -152,7 +202,7 @@ impl Host {
         let offer_aad = keys.transcript(OFFER);
         guard!(
             until.min(Instant::now() + IO),
-            seal_write(&mut socket, OFFER, &keys.offer, &offer_aad, text.as_bytes())
+            seal_write(&mut socket, OFFER, &keys.offer, &offer_aad, payload)
         );
         let mut body = guard!(
             until.min(Instant::now() + IO),
@@ -222,10 +272,10 @@ fn transcript(
     client: &[u8; 16],
     host: &[u8; 16],
 ) -> Vec<u8> {
-    let mut v = if capability == REPLY_CAPABILITY {
-        b"AURORA-LOCAL-REPLY".to_vec()
-    } else {
-        DOMAIN.to_vec()
+    let mut v = match capability {
+        REPLY_CAPABILITY => b"AURORA-LOCAL-REPLY".to_vec(),
+        APPEARANCE_CAPABILITY => b"AURORA-LOCAL-APPEARANCE-PREVIEW".to_vec(),
+        _ => DOMAIN.to_vec(),
     };
     v.extend_from_slice(&[VERSION, role, capability]);
     v.extend_from_slice(&ports.0.to_be_bytes());
