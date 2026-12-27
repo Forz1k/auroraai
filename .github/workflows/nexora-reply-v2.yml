@@ -1,0 +1,26 @@
+name: Aurora completed local reply
+on:
+  push:
+    branches: [feature/nexora-reply-v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup component add rustfmt
+      - run: cargo fmt --all -- --check
+      - run: cargo test --locked -p aurora-core sdk::loopback -- --nocapture
+      - run: cargo test --locked -p aurora-core conversation_v2 -- --nocapture
+      - run: cargo check --locked -p aurora --bin aurora-desktop
+      - run: cargo test --locked -p aurora --bin aurora-desktop transfer_only_completed_inert_copy_without_enrollment -- --nocapture
+      - name: Provenance
+        shell: pwsh
+        run: |
+          $p=[ordered]@{commit=$env:GITHUB_SHA; tree=(git rev-parse 'HEAD^{tree}').Trim(); rust=(rustc --version); run=$env:GITHUB_RUN_ID; runner=$env:ImageVersion; provider='NOT_RUN'; physical='NOT_RUN'}
+          Write-Output ('AURORA_REPLY_PROVENANCE='+($p|ConvertTo-Json -Compress))

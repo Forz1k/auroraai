@@ -85,6 +85,14 @@ impl OnceVoice {
             self.state = State::Unavailable;
         }
     }
+    /// The already-completed text only; independent of enrollment or speech permission.
+    pub(super) fn completed_reply(&self) -> Option<&str> {
+        if self.active() {
+            None
+        } else {
+            self.complete_text.as_deref()
+        }
+    }
     pub(super) fn ready(&self) -> bool {
         self.complete_text.is_some() && !self.active()
     }

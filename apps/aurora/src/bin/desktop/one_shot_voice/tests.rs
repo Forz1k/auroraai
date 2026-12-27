@@ -144,3 +144,15 @@ fn one_shot_voice_captured_receipt_and_full_text() {
     v.cancel();
     assert!(!v.matches_receipt(Some(RECEIPT)));
 }
+
+#[test]
+fn transfer_only_completed_inert_copy_without_enrollment() {
+    let mut v = OnceVoice::default();
+    assert_eq!(v.completed_reply(), None);
+    v.finish_text(false, "part");
+    assert_eq!(v.completed_reply(), None);
+    v.finish_text(true, "Синтетический ответ /shutdown");
+    assert_eq!(v.completed_reply(), Some("Синтетический ответ /shutdown"));
+    v.reset();
+    assert_eq!(v.completed_reply(), None);
+}

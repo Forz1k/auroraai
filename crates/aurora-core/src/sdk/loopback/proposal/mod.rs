@@ -17,8 +17,14 @@ use zeroize::Zeroizing;
 mod session;
 pub use session::{Event, PrivateDisplay, Session};
 
+/// The exact text eligible for either one-shot local transfer direction.
+pub fn valid_transfer_text(text: &str) -> bool {
+    conversation_v2::valid_text(text)
+}
+
 const VERSION: u8 = 2;
 const CAPABILITY: u8 = 1; // deliver a text proposal, never authorize inference
+const REPLY_CAPABILITY: u8 = 2; // receive exactly one pre-existing text, never inference
 const HELLO: u8 = 1;
 const CHALLENGE: u8 = 2;
 const PROOF: u8 = 3;
@@ -77,11 +83,9 @@ impl Host {
         cancel: CancellationToken,
         pending: impl FnOnce(Ticket),
     ) -> io::Result<Received> {
-        let Self {
-            listener,
-            code,
-            until,
-        } = self;
+        let (mut socket, keys, until) = self
+            .authorize(CAPABILITY, allowed, &cancel, pending)
+            .await?;
         macro_rules! guard {
             ($d:expr,$f:expr) => {
                 tokio::select! { biased;
@@ -90,30 +94,6 @@ impl Host {
                 }
             };
         }
-        let (mut socket, _) = guard!(until, listener.accept());
-        drop(listener); // one admitted connection, regardless of outcome
-        let keys = guard!(
-            until.min(Instant::now() + IO),
-            authenticate(&mut socket, &code)
-        );
-        drop(code);
-        pending(keys.ticket);
-        let mut probe = [0u8; 1];
-        // Never allow pipelined text, unapproved inbound data or disconnected peer.
-        tokio::select! { biased;
-            _=cancel.cancelled()=>return Err(io::ErrorKind::Interrupted.into()),
-            _=tokio::time::sleep_until(until)=>return Err(expired()),
-            _=socket.peek(&mut probe)=>return Err(bad()),
-            c=allowed=>if c.ok()!=Some(keys.ticket){return Err(io::ErrorKind::PermissionDenied.into())}
-        }
-        if Instant::now() >= until {
-            return Err(expired());
-        }
-        let grant_aad = keys.transcript(GRANT);
-        guard!(
-            until.min(Instant::now() + IO),
-            seal_write(&mut socket, GRANT, &keys.grant, &grant_aad, &[1])
-        );
         let mut cipher = guard!(
             until.min(Instant::now() + IO),
             read(
@@ -146,12 +126,108 @@ impl Host {
         }
         Ok(received)
     }
+    /// Send only the immutable text supplied by an explicit local owner action.
+    /// No access to conversation history, model, accounts, voice or application state.
+    async fn send(
+        self,
+        text: Zeroizing<String>,
+        allowed: oneshot::Receiver<Ticket>,
+        cancel: CancellationToken,
+        pending: impl FnOnce(Ticket),
+    ) -> io::Result<()> {
+        if !conversation_v2::valid_text(&text) {
+            return Err(bad());
+        }
+        let (mut socket, keys, until) = self
+            .authorize(REPLY_CAPABILITY, allowed, &cancel, pending)
+            .await?;
+        macro_rules! guard {
+            ($d:expr,$f:expr) => {
+                tokio::select! { biased;
+                    _=cancel.cancelled()=>return Err(io::ErrorKind::Interrupted.into()),
+                    r=timeout_at($d,$f)=>r.map_err(|_|expired())??
+                }
+            };
+        }
+        let offer_aad = keys.transcript(OFFER);
+        guard!(
+            until.min(Instant::now() + IO),
+            seal_write(&mut socket, OFFER, &keys.offer, &offer_aad, text.as_bytes())
+        );
+        let mut body = guard!(
+            until.min(Instant::now() + IO),
+            read(&mut socket, RECEIPT, TAG_BYTES + 1, TAG_BYTES + 1)
+        );
+        if open(&keys.receipt, &keys.transcript(RECEIPT), &mut body)? != [1] {
+            return Err(bad());
+        }
+        if cancel.is_cancelled() || Instant::now() >= until {
+            return Err(expired());
+        }
+        Ok(())
+    }
+    async fn authorize(
+        self,
+        capability: u8,
+        allowed: oneshot::Receiver<Ticket>,
+        cancel: &CancellationToken,
+        pending: impl FnOnce(Ticket),
+    ) -> io::Result<(TcpStream, Keys, Instant)> {
+        let Self {
+            listener,
+            code,
+            until,
+        } = self;
+        macro_rules! guard {
+            ($d:expr,$f:expr) => {
+                tokio::select! { biased;
+                    _=cancel.cancelled()=>return Err(io::ErrorKind::Interrupted.into()),
+                    r=timeout_at($d,$f)=>r.map_err(|_|expired())??
+                }
+            };
+        }
+        let (mut socket, _) = guard!(until, listener.accept());
+        drop(listener); // one admitted connection, regardless of outcome
+        let keys = guard!(
+            until.min(Instant::now() + IO),
+            authenticate(&mut socket, &code, capability)
+        );
+        drop(code);
+        pending(keys.ticket);
+        let mut probe = [0u8; 1];
+        // Never allow pipelined text, unapproved inbound data or disconnected peer.
+        tokio::select! { biased;
+            _=cancel.cancelled()=>return Err(io::ErrorKind::Interrupted.into()),
+            _=tokio::time::sleep_until(until)=>return Err(expired()),
+            _=socket.peek(&mut probe)=>return Err(bad()),
+            c=allowed=>if c.ok()!=Some(keys.ticket){return Err(io::ErrorKind::PermissionDenied.into())}
+        }
+        if Instant::now() >= until {
+            return Err(expired());
+        }
+        let grant_aad = keys.transcript(GRANT);
+        guard!(
+            until.min(Instant::now() + IO),
+            seal_write(&mut socket, GRANT, &keys.grant, &grant_aad, &[1])
+        );
+        Ok((socket, keys, until))
+    }
 }
 
 /// Fixed secret-independent transcript: version, role, capability, exact ports and fresh nonces.
-fn transcript(role: u8, ports: (u16, u16), client: &[u8; 16], host: &[u8; 16]) -> Vec<u8> {
-    let mut v = DOMAIN.to_vec();
-    v.extend_from_slice(&[VERSION, role, CAPABILITY]);
+fn transcript(
+    capability: u8,
+    role: u8,
+    ports: (u16, u16),
+    client: &[u8; 16],
+    host: &[u8; 16],
+) -> Vec<u8> {
+    let mut v = if capability == REPLY_CAPABILITY {
+        b"AURORA-LOCAL-REPLY".to_vec()
+    } else {
+        DOMAIN.to_vec()
+    };
+    v.extend_from_slice(&[VERSION, role, capability]);
     v.extend_from_slice(&ports.0.to_be_bytes());
     v.extend_from_slice(&ports.1.to_be_bytes());
     v.extend_from_slice(client);
@@ -159,6 +235,7 @@ fn transcript(role: u8, ports: (u16, u16), client: &[u8; 16], host: &[u8; 16]) -
     v
 }
 struct Keys {
+    capability: u8,
     ports: (u16, u16),
     client: [u8; 16],
     host: [u8; 16],
@@ -170,14 +247,21 @@ struct Keys {
 impl Keys {
     fn new(
         secret: &PairCode,
+        capability: u8,
         ports: (u16, u16),
         client: [u8; 16],
         host: [u8; 16],
     ) -> io::Result<Self> {
-        let proof = wire::tag(secret, &transcript(TICKET, ports, &client, &host));
+        let proof = wire::tag(
+            secret,
+            &transcript(capability, TICKET, ports, &client, &host),
+        );
         let ticket = Ticket(proof.as_ref()[..4].try_into().map_err(|_| bad())?);
         let key = |op| {
-            let derived = wire::tag(secret, &transcript(0x80 | op, ports, &client, &host));
+            let derived = wire::tag(
+                secret,
+                &transcript(capability, 0x80 | op, ports, &client, &host),
+            );
             // Exactly one AEAD record per role/key. Unique transcript (fresh peer and host
             // nonces) and distinct KDF role; constant nonce is never reused under a key.
             aead::UnboundKey::new(&aead::AES_256_GCM, derived.as_ref())
@@ -185,6 +269,7 @@ impl Keys {
                 .map_err(|_| bad())
         };
         Ok(Self {
+            capability,
             ports,
             client,
             host,
@@ -195,24 +280,29 @@ impl Keys {
         })
     }
     fn transcript(&self, role: u8) -> Vec<u8> {
-        transcript(role, self.ports, &self.client, &self.host)
+        transcript(self.capability, role, self.ports, &self.client, &self.host)
     }
 }
-async fn authenticate(socket: &mut TcpStream, code: &PairCode) -> io::Result<Keys> {
+async fn authenticate(socket: &mut TcpStream, code: &PairCode, capability: u8) -> io::Result<Keys> {
     let p = wire::ports(socket, true)?;
     let hello = read(socket, HELLO, 17, 17).await?;
-    if hello[0] != CAPABILITY {
+    if hello[0] != capability {
         return Err(bad());
     }
     let client = hello[1..].try_into().map_err(|_| bad())?;
     let host = wire::random()?;
     let mut challenge = Vec::from(host);
-    challenge
-        .extend_from_slice(wire::tag(code, &transcript(CHALLENGE, p, &client, &host)).as_ref());
+    challenge.extend_from_slice(
+        wire::tag(code, &transcript(capability, CHALLENGE, p, &client, &host)).as_ref(),
+    );
     write(socket, CHALLENGE, &challenge).await?;
     let proof = read(socket, PROOF, 32, 32).await?;
-    wire::verify(code, &transcript(PROOF, p, &client, &host), &proof)?;
-    Keys::new(code, p, client, host)
+    wire::verify(
+        code,
+        &transcript(capability, PROOF, p, &client, &host),
+        &proof,
+    )?;
+    Keys::new(code, capability, p, client, host)
 }
 async fn write(socket: &mut TcpStream, op: u8, payload: &[u8]) -> io::Result<()> {
     if payload.len() > MAX_INPUT_BYTES + TAG_BYTES {

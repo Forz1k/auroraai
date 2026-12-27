@@ -417,6 +417,7 @@ impl Desktop {
                 return;
             }
         };
+        self.proposal_panel.cancel();
         self.conversation_result.clear();
         self.once_voice.reset();
         match self.rt.submit_conversation(approved, self.profile) {
@@ -520,9 +521,14 @@ impl Desktop {
             self.prepare_conversation();
         }
         let can_receive = can && self.conversation_offer.is_none();
+        let reply = if !self.busy() && !self.onboarding && self.conversation_offer.is_none() {
+            self.once_voice.completed_reply()
+        } else {
+            None
+        };
         if let Some(text) =
             self.proposal_panel
-                .ui(ui, can_receive, self.conversation_input.is_empty())
+                .ui(ui, can_receive, self.conversation_input.is_empty(), reply)
         {
             self.conversation_input = text;
             self.prepare_conversation(); // preview only; exact existing separate owner approval below
@@ -593,6 +599,7 @@ impl Desktop {
             && self.conversation_offer.is_none()
             && ui.button("Очистить разовый диалог").clicked()
         {
+            self.proposal_panel.cancel();
             self.conversation_input.clear();
             self.conversation_result.clear();
             self.conversation_status.clear();
@@ -994,7 +1001,15 @@ impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll(ctx);
         let proposal_enabled = self.can_conversation() && self.conversation_offer.is_none();
-        self.proposal_panel.poll(proposal_enabled, ctx);
+        let reply_enabled = !self.busy()
+            && !self.onboarding
+            && self.conversation_offer.is_none()
+            && self
+                .once_voice
+                .completed_reply()
+                .is_some_and(aurora_core::sdk::loopback::proposal::valid_transfer_text);
+        self.proposal_panel
+            .poll(proposal_enabled, reply_enabled, ctx);
         let shortcuts = egui::Modifiers {
             ctrl: true,
             shift: true,
