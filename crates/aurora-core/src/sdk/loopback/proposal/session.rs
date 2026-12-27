@@ -20,6 +20,7 @@ enum Direction {
     Receive,
     Reply(Zeroizing<String>),
     Appearance(Zeroizing<String>),
+    Workflow(Zeroizing<String>),
 }
 pub struct Session {
     cancel: CancellationToken,
@@ -49,6 +50,13 @@ impl Session {
         }
         Self::start_owned(Direction::Appearance(Zeroizing::new(name.to_owned())), wake)
     }
+    /// Explicit one-shot workflow phrase proposal. Not authorization to run any step.
+    pub fn start_workflow(phrase: &str, wake: impl Fn() + Send + 'static) -> io::Result<Self> {
+        if !valid_workflow_phrase(phrase) {
+            return Err(bad());
+        }
+        Self::start_owned(Direction::Workflow(Zeroizing::new(phrase.to_owned())), wake)
+    }
     fn start_owned(direction: Direction, wake: impl Fn() + Send + 'static) -> io::Result<Self> {
         let (tx, events) = mpsc::channel();
         let (allow, rx) = oneshot::channel();
@@ -69,6 +77,10 @@ impl Session {
                         }
                         Direction::Appearance(name)=>{
                             host.send_appearance(name,rx,token.clone(),|ticket|post(Event::Pending(ticket))).await?;
+                            Event::Sent
+                        }
+                        Direction::Workflow(phrase)=>{
+                            host.send_workflow(phrase,rx,token.clone(),|ticket|post(Event::Pending(ticket))).await?;
                             Event::Sent
                         }
                         Direction::Receive=>Event::Received(host.receive(rx,token.clone(),|ticket|post(Event::Pending(ticket))).await?)

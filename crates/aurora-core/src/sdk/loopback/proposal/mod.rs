@@ -40,11 +40,22 @@ pub fn valid_appearance_name(name: &str) -> bool {
             0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a | 0xe0001 | 0xe0020..=0xe007f))
 }
 
+/// An independently typed local workflow lookup key, never steps or arguments.
+pub const MAX_WORKFLOW_PHRASE_BYTES: usize = 144;
+pub const MAX_WORKFLOW_PHRASE_UNITS: usize = 48;
+pub fn valid_workflow_phrase(phrase: &str) -> bool {
+    phrase.len() <= MAX_WORKFLOW_PHRASE_BYTES
+        && phrase.encode_utf16().count() <= MAX_WORKFLOW_PHRASE_UNITS
+        && valid_appearance_name(phrase)
+}
+
 const VERSION: u8 = 2;
 const CAPABILITY: u8 = 1; // deliver a text proposal, never authorize inference
 const REPLY_CAPABILITY: u8 = 2; // receive exactly one pre-existing text, never inference
 const APPEARANCE_CAPABILITY: u8 = 3; // one typed named-appearance preview offer, never apply
 const APPEARANCE_PREVIEW_KIND: u8 = 1;
+const WORKFLOW_CAPABILITY: u8 = 4;
+const WORKFLOW_REVIEW_KIND: u8 = 2;
 const HELLO: u8 = 1;
 const CHALLENGE: u8 = 2;
 const PROOF: u8 = 3;
@@ -179,6 +190,23 @@ impl Host {
             .await
     }
 
+    async fn send_workflow(
+        self,
+        phrase: Zeroizing<String>,
+        allowed: oneshot::Receiver<Ticket>,
+        cancel: CancellationToken,
+        pending: impl FnOnce(Ticket),
+    ) -> io::Result<()> {
+        if !valid_workflow_phrase(&phrase) {
+            return Err(bad());
+        }
+        let mut payload = Zeroizing::new(Vec::with_capacity(phrase.len() + 1));
+        payload.push(WORKFLOW_REVIEW_KIND);
+        payload.extend_from_slice(phrase.as_bytes());
+        self.send_payload(WORKFLOW_CAPABILITY, &payload, allowed, cancel, pending)
+            .await
+    }
+
     // Exactly one immutable payload supplied by a typed, explicit owner UI action.
     async fn send_payload(
         self,
@@ -275,6 +303,7 @@ fn transcript(
     let mut v = match capability {
         REPLY_CAPABILITY => b"AURORA-LOCAL-REPLY".to_vec(),
         APPEARANCE_CAPABILITY => b"AURORA-LOCAL-APPEARANCE-PREVIEW".to_vec(),
+        WORKFLOW_CAPABILITY => b"AURORA-LOCAL-WORKFLOW-REVIEW".to_vec(),
         _ => DOMAIN.to_vec(),
     };
     v.extend_from_slice(&[VERSION, role, capability]);

@@ -55,6 +55,7 @@ struct Desktop {
     conversation_offer: Option<conversation_v2::Offer>,
     proposal_panel: proposal::Panel,
     appearance_open: bool,
+    workflow_open: bool,
     conversation_input: String,
     conversation_result: String,
     conversation_status: String,
@@ -131,6 +132,7 @@ impl Desktop {
             conversation_offer: None,
             proposal_panel: proposal::Panel::default(),
             appearance_open: false,
+            workflow_open: false,
             conversation_input: String::new(),
             conversation_result: String::new(),
             conversation_status: String::new(),
@@ -1023,11 +1025,14 @@ impl eframe::App for Desktop {
                 i.viewport().minimized.unwrap_or(false) || i.viewport().close_requested()
             });
         let appearance_ready = appearance_scope
-            && self.appearance_open
+            && (self.appearance_open || self.workflow_open)
             && self.mic.is_none()
             && self.audio.mic == Mic::Off;
         if !self.appearance_open || !appearance_scope {
             self.proposal_panel.close_appearance();
+        }
+        if !self.workflow_open || !appearance_scope {
+            self.proposal_panel.close_workflow();
         }
         self.proposal_panel
             .poll(proposal_enabled, reply_enabled, appearance_ready, ctx);
@@ -1122,7 +1127,8 @@ impl eframe::App for Desktop {
                     if self.view_error { ui.colored_label(C::LIGHT_RED, "Оформление не прочитано или не сохранено; неизвестные настройки не перезаписаны."); }
                     if self.prefs_error { ui.colored_label(C::LIGHT_RED, "Настройки не прочитаны или не сохранены. Профиль действует в этом окне."); }
                 });
-                if ui.add_enabled(appearance_scope,egui::Button::new("NEXORA · локальный сценарий…")).clicked(){self.appearance_open=true;}
+                if ui.add_enabled(appearance_scope,egui::Button::new("NEXORA · локальный сценарий…")).clicked(){self.proposal_panel.close_workflow();self.workflow_open=false;self.appearance_open=true;}
+                if ui.add_enabled(appearance_scope,egui::Button::new("NEXORA · локальная команда…")).clicked(){self.proposal_panel.close_appearance();self.appearance_open=false;self.workflow_open=true;}
                 let local_preview = (self.prefs.style==Style::Preview).then_some(self.preview_text.as_str());
                 let transfer_ready=appearance_scope && self.mic.is_none() && self.audio.mic==Mic::Off;
                 let panel=&mut self.proposal_panel;
@@ -1132,6 +1138,12 @@ impl eframe::App for Desktop {
                 });
                 self.appearance_open=open;
                 if !open{self.proposal_panel.close_appearance();}
+                let mut workflow_open=self.workflow_open;
+                egui::Window::new("NEXORA · локальная команда").open(&mut workflow_open).default_width(430.).vscroll(true).show(ctx,|ui|{
+                    self.proposal_panel.workflow_ui(ui,appearance_scope,transfer_ready);
+                });
+                self.workflow_open=workflow_open;
+                if !workflow_open{self.proposal_panel.close_workflow();}
                 if ui.button("Игровая диагностика…").clicked(){self.game_open=true;}
                 let mut game_cmd=None;
                 let busy=self.busy();
