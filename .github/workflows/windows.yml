@@ -29,7 +29,7 @@ jobs:
           AURORA_HOSTED_INSTALL_QA: ${{ runner.environment }}
         run: ./installer/qa-hosted.ps1
       - name: Upload private setup and verified lifecycle receipts (not a release)
-        if: ${{ github.head_ref != 'feature/voice-prosody-v1' && github.ref_name != 'feature/voice-prosody-v1' }}
+        if: ${{ github.event.repository.private && github.head_ref != 'feature/voice-prosody-v1' && github.ref_name != 'feature/voice-prosody-v1' }}
         uses: actions/upload-artifact@v4
         with:
           name: Aurora-Private-Setup-V9.1-x64
@@ -38,7 +38,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Upload verified portable QA candidate (not a release)
-        if: ${{ github.head_ref != 'feature/voice-prosody-v1' && github.ref_name != 'feature/voice-prosody-v1' }}
+        if: ${{ github.event.repository.private && github.head_ref != 'feature/voice-prosody-v1' && github.ref_name != 'feature/voice-prosody-v1' }}
         uses: actions/upload-artifact@v4
         with:
           name: Aurora-portable-V9.1-nvml-receipt
