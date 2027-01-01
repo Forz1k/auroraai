@@ -487,7 +487,7 @@ class Session:
                 raise ValueError("order")
             count, text = self.pending.pop(m["id"])
             if self.current and self.current.answer:
-                self.conversation.history.append(dict(role="assistant", content=text))
+                self.conversation.heard(text)
             if not self.pending:
                 self.echo.finish()
             self.played += count

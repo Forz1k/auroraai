@@ -63,6 +63,25 @@ class Contracts(unittest.IsolatedAsyncioTestCase):
         await self.s.dispatch(dict(op="forget"))
         self.assertFalse(self.s.conversation.history)
 
+    async def test_early_clause(self):
+        async def text(*args):
+            yield "Илья, я подготовила материалы для дома:"
+            yield " "
+            await asyncio.sleep(30)
+
+        await self.s.dispatch(dict(op="conversation", mode="local"))
+        with patch("voice_v1.conversation.completion", text):
+            await self.s.dispatch(dict(op="ask", text="Как дела?"))
+            await self.wait("boundary")
+            self.assertFalse(any(e["event"] == "textComplete" for e in self.log))
+            await self.s.dispatch(dict(op="played", generation=0, id=1))
+            self.s.conversation.heard("Вторая фраза.")
+            self.assertEqual(len(self.s.conversation.history), 2)
+            self.assertIn(
+                "материалы для дома", self.s.conversation.history[-1]["content"]
+            )
+            await self.s.cancel("interrupt")
+
     async def test_safe_cloud(self):
         c = self.s.conversation
         m = dict(mode="balanced", key="test-value-not-a-key", limitMicros=1)

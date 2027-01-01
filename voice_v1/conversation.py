@@ -11,7 +11,7 @@ from xml.sax.saxutils import escape
 from aiohttp import ClientSession, ClientTimeout, ClientConnectorError
 from .speech import normalize
 
-SYSTEM = "Ты Аврора. Отвечай только по-русски, кратко и естественно, двумя короткими предложениями. Без разметки и команд."
+SYSTEM = "Ты Аврора. Говори о себе в женском роде, обращайся на ты. Ответь двумя короткими фразами по-русски. Без разметки и команд."
 OPENAI = "https://api.openai.com/v1/chat/completions"
 AZURE_VOICE = "ru-RU-SvetlanaNeural"
 
@@ -106,6 +106,14 @@ class Conversation:
         self.mode = mode
         self.history.clear()
 
+    def heard(self, text):
+        # One assistant message per reply. Never include a queued or interrupted tail.
+        if self.history and self.history[-1]["role"] == "assistant":
+            last = self.history[-1]
+            last["content"] = (last["content"] + " " + text)[-2400:]
+        else:
+            self.history.append(dict(role="assistant", content=text))
+
     async def hold(self, micros, emit):
         if self.used + micros > self.limit:
             raise ServiceError("budget")
@@ -121,6 +129,15 @@ class Conversation:
             *self.history,
             dict(role="user", content=question),
         ]
+        # Leave room for the reply even with a long preceding turn on the 2K host.
+        if self.mode == "local":
+            while (
+                len(messages) > 2
+                and sum(len(m["content"].encode()) for m in messages) > 1600
+            ):
+                del messages[1]
+                while len(messages) > 2 and messages[1]["role"] == "assistant":
+                    del messages[1]
         self.history.append(messages[-1])
         prompt = json.dumps(messages, ensure_ascii=False).encode()
         if len(prompt) > 16000:
@@ -176,6 +193,7 @@ class Conversation:
 
         task = asyncio.create_task(producer())
         buf = ""
+        first = True
         try:
             while True:
                 part = await queue.get()
@@ -184,12 +202,17 @@ class Conversation:
                 if isinstance(part, Exception):
                     raise part
                 buf += part
-                while match := re.search(
-                    r'[.!?…]+(?:[»”"])?(?=\s)|[,;:]\s(?=.{1,})'
-                    if len(buf) > 105
-                    else r'[.!?…]+(?:[»”"])?(?=\s)',
-                    buf,
-                ):
+                while True:
+                    # Prefer a complete sentence. When the first clause is already
+                    # meaningful, start rendering while the model writes the rest.
+                    match = re.search(r'[.!?…]+(?:[»”"])?(?=\s)', buf)
+                    if not match:
+                        match = re.compile(r"[,;:](?=\s)").search(
+                            buf, 24 if first else 72
+                        )
+                    if not match:
+                        break
+                    first = False
                     chunk, buf = buf[: match.end()].strip(), buf[match.end() :].lstrip()
                     if chunk:
                         yield normalize(chunk)
