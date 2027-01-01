@@ -29,6 +29,8 @@ class Host:
 
             self.voices["serena"] = Serena(root, threads, serena)
         self.lane = Lane()
+        self.slow_lane = Lane()
+        self.slowpool = ThreadPoolExecutor(1)
         self.cues = {}
         if warm:
             for cue in CUES:
@@ -86,6 +88,8 @@ class Host:
                 computeMs=round((time.monotonic() - start) * 1000, 2),
             )
 
+        if request.provider == "serena":
+            return await self.slow_lane.run(self.slowpool, execute, p, request.priority)
         return await self.lane.run(self.ttspool, execute, p, request.priority)
 
     def recognize(self, name, pcm):
@@ -101,7 +105,7 @@ class Host:
         )
 
     def close(self):
-        for pool in (self.ttspool, self.asrpool):
+        for pool in (self.ttspool, self.asrpool, self.slowpool):
             pool.shutdown(cancel_futures=True)
 
 

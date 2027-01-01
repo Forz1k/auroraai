@@ -9,6 +9,7 @@ from datetime import datetime
 import numpy as np
 
 from . import VERSION
+from .speech import conversational
 from .routing import RANK, Request, capabilities, label
 
 
@@ -155,7 +156,12 @@ class Session:
             raise Expired()
         await self.emit("synthesis", **req.meta())
         first = True
-        for phrase in self.mood.plan(req.text, req.profile, req.scene):
+        phrases = (
+            conversational(self.mood, req.text, req.profile, req.scene)
+            if req.quality == "natural" and req.provider == "baya"
+            else self.mood.plan(req.text, req.profile, req.scene)
+        )
+        for phrase in phrases:
             while len(self.pending) >= 2:
                 self.ack.clear()
                 await asyncio.wait_for(self.ack.wait(), 120)
@@ -196,10 +202,13 @@ class Session:
             if first and req.remaining() <= 0:
                 self.pending.pop(self.serial, None)
                 raise Expired()
-            first = False
             raw = memoryview(pcm)
             for i in range(0, len(pcm), 9600):
                 await asyncio.wait_for(self.ready.wait(), 120)
+                if first and req.remaining() <= 0:
+                    self.pending.pop(self.serial, None)
+                    raise Expired()
+                first = False
                 await self.emit(
                     "pcm",
                     id=self.serial,
@@ -385,11 +394,11 @@ class Session:
                 provider=self.provider,
                 quality=self.quality,
                 criticalCache=bool(getattr(self.host, "cues", {})),
-                voice=self.host.tts.identity,
-                sha=self.host.tts.sha,
+                voice=capabilities(self.host)[self.provider]["identity"],
+                sha=capabilities(self.host)[self.provider]["sha"],
                 providers=self.host.providers,
                 emotions=list(STATES),
-                focus=bool(self.host.tts.align),
+                focus=capabilities(self.host)[self.provider]["wordFocus"],
                 rate=48000,
                 nativeEmotions=False,
                 phonemes=False,

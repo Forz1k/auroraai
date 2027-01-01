@@ -21,7 +21,16 @@ from .speech import Mood, Profile
 
 
 async def main(root):
-    host = Host(root, 2)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class Observed(Host):
+        async def render_request(self, phrase, request):
+            if phrase.text.startswith("Как у тебя") and not release.is_set():
+                entered.set()
+                await asyncio.wait_for(release.wait(), 20)
+            return await super().render_request(phrase, request)
+
+    host = Observed(root, 1)
     port = 48763
     key = secrets.token_urlsafe(32)
     url = f"http://127.0.0.1:{port}/#{key}"
@@ -58,6 +67,12 @@ async def main(root):
             )
             await page.click("#speak")
             await wait("document.getElementById('state').textContent=='Озвучивание'")
+            await asyncio.wait_for(entered.wait(), 15)
+            await wait("framesQA.some(f=>f.state==='playing' && f.jaw>0)")
+            print(
+                "PASS first WebAudio output clock + nonzero frame before second synthesis"
+            )
+            release.set()
             await page.click("#pause")
             await wait("document.getElementById('pause').textContent=='Продолжить'")
             await page.click("#pause")
@@ -73,7 +88,7 @@ async def main(root):
             )
             await page.click("#speak")
             await wait("document.getElementById('state').textContent=='Озвучивание'")
-            await page.screenshot(path="voice_v1/evidence/studio.png", full_page=True)
+            await page.screenshot(path="studio11.png", full_page=True)
             await page.click("#stop")
             await wait(
                 "document.getElementById('state').textContent.includes('Остановлено')"

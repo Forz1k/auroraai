@@ -27,13 +27,16 @@ def score(rows,norm):
         return round(sum(distance(a,b) for a,b in items)/sum(len(a) for a,b in items),5)
     return {'wer':rate([(a.split(),b.split()) for a,b in pairs]),'cer':rate(pairs)}
 
-root=Path('target/stt-v2')
-results={}
-for file in sorted(root.glob('*.jsonl')):
-    rows=[json.loads(line) for line in file.read_text(encoding='utf8').splitlines()]
-    if not rows: continue
-    duration=sum(r['audio_s'] for r in rows)
-    results[file.stem]=dict(count=len(rows),female=sum(r['gender']=='FEMALE' for r in rows),duration_s=round(duration,2),load_s=round(rows[0]['load_s'],3),rtf=round(sum(r['inference_s'] for r in rows)/duration,4),basic=score(rows,False),normalized=score(rows,True),literal={'wer':sum(distance(r['ref'].split(),r['hyp'].split()) for r in rows)/sum(len(r['ref'].split()) for r in rows),'cer':sum(distance(r['ref'],r['hyp']) for r in rows)/sum(len(r['ref']) for r in rows)})
-report=json.dumps(results,indent=2)
-print(report)
-(root/'scores.json').write_text(report,encoding='utf8')
+def main():
+    root=Path('target/stt-v2')
+    results={}
+    for file in sorted(root.glob('*.jsonl')):
+        rows=[json.loads(line) for line in file.read_text(encoding='utf8').splitlines()]
+        if not rows: continue
+        duration=sum(r['audio_s'] for r in rows)
+        results[file.stem]=dict(count=len(rows),female=sum(r['gender']=='FEMALE' for r in rows),duration_s=round(duration,2),load_s=round(rows[0]['load_s'],3),rtf=round(sum(r['inference_s'] for r in rows)/duration,4),basic=score(rows,False),normalized=score(rows,True),literal={'wer':sum(distance(r['ref'].split(),r['hyp'].split()) for r in rows)/sum(len(r['ref'].split()) for r in rows),'cer':sum(distance(r['ref'],r['hyp']) for r in rows)/sum(len(r['ref']) for r in rows)})
+    report=json.dumps(results,indent=2)
+    print(report)
+    (root/'scores.json').write_text(report,encoding='utf8')
+
+if __name__=="__main__":main()

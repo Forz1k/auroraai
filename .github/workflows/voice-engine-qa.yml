@@ -25,7 +25,7 @@ jobs:
           Get-CimInstance Win32_SoundDevice | Select-Object Name,Status
       - name: Local Python and dependencies
         run: ./Install-Voice.ps1 -RuntimeOnly
-      - run: .\.voice11\tools\python.exe -m unittest voice_v1.test_engine -v
+      - run: .\.voice11\tools\python.exe -m unittest voice_v1.test_engine voice_v1.test_v11 -v
       - run: .\.voice11\tools\python.exe -m unittest discover -s scripts -p "test_voice*.py" -v
       - name: Private non-commercial evaluation, checksum-pinned models
         run: .\.voice11\tools\python.exe -m voice_v1.setup_models --models voice-models --private-evaluation

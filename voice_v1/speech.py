@@ -23,6 +23,7 @@ PRODUCTS = {
     "ram": "оперативная память",
     "мск": "московскому времени",
     "ssd": "эс эс ди",
+    "fps": "эф пи эс",
     "stt": "эс ти ти",
     "tts": "ти ти эс",
 }
@@ -271,3 +272,52 @@ class Mood:
                 self.a,
                 self.v,
             )
+
+
+def conversational(mood, text, profile, scene="chat"):
+    """V1.1 uses clause meaning to shape successive sentences, never global pitch."""
+    from dataclasses import replace
+
+    previous_question = False
+    for p in mood.plan(text, profile, scene):
+        if not profile.adaptive:
+            yield p
+            continue
+        s = p.text.casefold()
+        question = s.endswith("?")
+        caution = bool(
+            re.search(r"\b(подожди|стоп|осторожно|берегись|опасно|не спеши)\b", s)
+        )
+        intimate = bool(re.search(r"я рядом|отдохн|устал|не переживай|спокойной", s))
+        turn = bool(re.search(r"^(слушай|знаешь|кстати|а ведь|и даже|так,)", s))
+        detail = len(s.split()) > 11 or s.count(",") >= 2
+        arrival = bool(re.search(r"получилось|успел|готово|нашла", s))
+        delta = (
+            3 * turn
+            + 2 * arrival
+            - 3 * caution
+            - 2 * intimate
+            - 2 * detail
+            + int(previous_question and not question)
+        )
+        hold = (
+            1
+            + 0.38 * caution
+            + 0.24 * intimate
+            + 0.14 * detail
+            - 0.3 * turn
+            - 0.17 * arrival
+        )
+        if scene == "danger":
+            hold *= 0.62
+        yield replace(
+            p,
+            pace=max(85, min(115, p.pace + delta)),
+            gap_ms=round(min(550, p.gap_ms * hold)),
+            contour=min(
+                0.65,
+                p.contour * (1 + 0.35 * question + 0.2 * arrival - 0.38 * intimate),
+            ),
+            focus=min(0.85, p.focus * (0.7 + 0.25 * caution + 0.2 * detail)),
+        )
+        previous_question = question

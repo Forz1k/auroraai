@@ -1,0 +1,98 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Аврора · Прослушивание 1.1</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 70% 0,#232043,transparent 58%),#0a0c15;color:#f2f4ff;font:16px/1.5 system-ui,sans-serif;min-height:100vh;--mint:#9aefde;--fog:#b6bdd5}
+main{width:min(1030px,93%);margin:auto;padding:30px 0}header,nav,footer,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header,footer{justify-content:space-between}
+header{padding-bottom:22px;border-bottom:1px solid #ffffff21}b{letter-spacing:.21em;font-size:13px}b i{color:var(--mint)}small,label,p{color:var(--fog)}h1{font-size:clamp(26px,4vw,40px);margin:28px 0 16px;letter-spacing:-.03em}
+button,select,input{font:inherit;color:inherit;background:#1a2033;border:1px solid #39415b;border-radius:12px;padding:10px 15px;max-width:100%}button,select{cursor:pointer}button:hover,select:hover{border-color:var(--mint)}button:disabled{opacity:.42;cursor:default}
+.primary,[aria-pressed=true]{background:var(--mint);color:#08221b;border:none;font-weight:650}section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:22px 0}article{padding:22px;border-radius:20px;border:1px solid #39405c;background:#121728e3}article.on{border-color:var(--mint)}
+blockquote{font-size:19px;min-height:76px;margin:22px 0 6px;padding:0 20px;border-left:3px solid #9187ff}audio{display:block;width:100%;margin:12px 0;height:40px}h2{font-size:20px;margin:0}article .row{justify-content:space-between}
+article label{display:flex;align-items:center;justify-content:space-between;margin:9px 0}article select{padding:5px 12px}article p{font-size:14px;min-height:40px}article input{width:100%;margin-top:5px}#msg{color:var(--mint)}footer{margin-top:24px}#bank{margin:16px 0;gap:8px}#bank button{font-size:14px}
+@media(max-width:680px){section{grid-template-columns:1fr}article{padding:16px}nav{gap:7px}button{padding:10px}blockquote{font-size:16px}header{gap:6px}}
+</style>
+<main><header><b><i>◈</i> AURORA　/　VOICE LAB</b><small>1.1　 •　 Частное прослушивание</small></header>
+<h1 id="title">Как звучит Аврора?</h1>
+<nav><button id="blind">Слепое A/B</button><button id="open">Фонотека</button><select id="scene" aria-label="Сценарий"></select><label><input id="loop" type="checkbox"> Повтор</label></nav>
+<blockquote id="line"></blockquote>
+<div class="row"><small id="round"></small><small id="msg" role="status"></small></div>
+<div id="bank" class="row"></div>
+<section></section>
+<div class="row" id="votes"><button id="left">Выбираю A</button><button id="right">Выбираю B</button><button id="tie">На равных</button><button id="next">Следующая пара →</button></div>
+<footer><span id="count"></span><button id="save">Скачать оценки · JSON</button></footer>
+<p><small>Сравнивайте в наушниках при одинаковой громкости. Переключение запускает реплику сначала. Оценки от 1 до 5 показывают, насколько голос подходит Авроре. Для возраста ориентир — 23–25 лет. Никаких отправок данных. Сохраните JSON перед закрытием.</small></p></main>
+<script>
+const data=__AUDITION__, $=id=>document.getElementById(id), shelf='aurora.review.11.v1', labels=['Тембр','Возраст','Естественность','Темп','Эмоциональность']
+let votes=[],names=Object.keys(data.scenes),pair=[],deck=[],normal=false,locked=false,played=new Set(),current=0
+try{votes=JSON.parse(localStorage.getItem(shelf)||'[]');if(!Array.isArray(votes))votes=[]}catch{}
+const count=()=>$('count').textContent='Сохранено решений · '+votes.length
+const scene=()=>$('scene').value
+function persist(v){
+ votes.push(v);count()
+ try{localStorage.setItem(shelf,JSON.stringify(votes))}catch{$('msg').textContent='Только в памяти · скачайте JSON'}
+}
+function stop(){document.querySelectorAll('audio').forEach(a=>a.pause())}
+function play(i){const a=$('audio'+i);stop();a.currentTime=0;a.play().catch(()=>{$('msg').textContent='Проверьте распаковку папки audio'})}
+function reveal(){
+ pair.forEach((v,i)=>{$('name'+i).textContent=(normal?'':'AB'[i]+' · ')+v.label;$('hint'+i).textContent=v.desc})
+}
+function marks(i){
+ const el=$('card'+i)
+ return {variant:pair[i].label,ratings:Object.fromEntries([...el.querySelectorAll('select')].map((s,k)=>[labels[k],Number(s.value)||null])),note:el.querySelector('input').value}
+}
+function lock(){
+ for(const id of ['left','right','tie'])$(id).disabled=locked||played.size<2
+}
+function draw(){
+ stop();played.clear();locked=false;lock()
+ $('msg').textContent='';$('line').textContent=data.scenes[scene()].text
+ $('round').textContent=normal?'Открытое прослушивание':('Осталось пар в серии · '+(deck.length+1)+'　 Прослушайте обе стороны до выбора')
+ $('blind').setAttribute('aria-pressed',!normal);$('open').setAttribute('aria-pressed',normal)
+ $('votes').style.display=normal?'none':'flex'
+ $('bank').replaceChildren()
+ if(normal)data.voices.forEach((v,i)=>{
+ const b=document.createElement('button');b.textContent=v.label;b.setAttribute('aria-pressed',i===current)
+ b.onclick=()=>{current=i;pair=[v];draw();play(0)};$('bank').append(b)
+ })
+ const s=document.querySelector('section');s.replaceChildren()
+ pair.forEach((v,i)=>{
+ const el=document.createElement('article');el.id='card'+i
+ el.innerHTML='<div class="row"><h2 id="name'+i+'">Вариант '+ 'AB'[i]+'</h2><button class="primary">▶ С начала</button></div><p id="hint'+i+'">Название откроется после выбора.</p><audio controls preload="metadata" id="audio'+i+'"></audio>'+labels.map(n=>'<label>'+n+'<select><option value="">—</option>'+[1,2,3,4,5].map(x=>'<option>'+x+'</option>').join('')+'</select></label>').join('')+'<input maxlength="500" placeholder="Что запомнилось?" aria-label="Комментарий">'
+ const a=el.querySelector('audio'),clip=v.clips[scene()]
+ a.src=clip.path;a.loop=$('loop').checked;a.volume=clip.volume
+ a.onplaying=()=>{document.querySelectorAll('audio').forEach(b=>{if(a!==b)b.pause()});el.classList.add('on')}
+ a.onpause=()=>el.classList.remove('on')
+ a.ontimeupdate=()=>{if(a.currentTime>.3){played.add(i);lock()}}
+ el.querySelector('button').onclick=()=>play(i)
+ if(normal){
+ const b=document.createElement('button');b.textContent='☆ Сохранить вариант';b.style.marginTop='16px'
+ b.onclick=()=>{persist({scene:scene(),mode:'open',...marks(0)});b.textContent='✓ Сохранено'};el.append(b)
+ }
+ s.append(el)
+ })
+ if(normal)reveal()
+}
+function next(){
+ normal=false
+ if(!deck.length){
+ data.voices.forEach((a,i)=>data.voices.slice(i+1).forEach(b=>deck.push(Math.random()<.5?[a,b]:[b,a])))
+ for(let i=deck.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
+ }
+ pair=deck.pop();draw()
+}
+for(const [i,id] of ['left','right','tie'].entries())$(id).onclick=()=>{
+ if(locked||played.size<2)return
+ locked=true;lock();reveal();$('msg').textContent='Сохранено · '+(i===2?'на равных':'AB'[i])
+ persist({scene:scene(),mode:'blind',A:marks(0),B:marks(1),pick:['A','B','tie'][i]})
+ document.querySelectorAll('article select,article input').forEach(x=>x.disabled=true)
+}
+$('blind').onclick=$('next').onclick=next
+$('open').onclick=()=>{normal=true;pair=[data.voices[current]];draw()}
+$('loop').onchange=()=>document.querySelectorAll('audio').forEach(a=>a.loop=$('loop').checked)
+$('save').onclick=()=>{
+ const link=document.createElement('a');link.download='Aurora-review-11.json'
+ link.href=URL.createObjectURL(new Blob([JSON.stringify(votes,null,2)],{type:'application/json'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000)
+}
+names.forEach(k=>$('scene').add(new Option(data.scenes[k].label,k)))
+$('scene').onchange=()=>{if(locked&&!normal)next();else draw()}
+count();next()
+</script></html>

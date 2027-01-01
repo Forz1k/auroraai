@@ -89,11 +89,15 @@ class Baya:
             return pcm, info
         try:
             spans = []
-            if p.focus:
+            plan = plan_for(p.text) if p.focus else None
+            wanted = bool(plan and any(part["accents"] for part in plan["phrases"]))
+            if not wanted and not p.contour:
+                return pcm, info
+            if wanted:
                 if not self.align:
                     raise ValueError("no aligner")
                 words = self.align.words(downsample(pcm))
-                spans, wanted = align_focus(plan_for(p.text), words, len(pcm) / 96000)
+                spans, wanted = align_focus(plan, words, len(pcm) / 96000)
                 info["requested"] = wanted
                 for _, _, a in spans:
                     for k, base in [
@@ -108,7 +112,9 @@ class Baya:
             y = postprocess(
                 pcm, {"controls": {"base_rate_pct": 100}}, spans, contour_gain=p.contour
             )
-            if p.focus:
+            if not 0.88 <= len(y) / len(pcm) <= 1.22:
+                raise ValueError("duration drift")
+            if wanted:
                 new = self.align.words(downsample(y))
 
                 def norm(items):
