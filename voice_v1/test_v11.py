@@ -51,6 +51,21 @@ class Routing(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await self.s.enqueue("Тест.", ttlMs=bad)
 
+    async def test_expiry_preserves_next(self):
+        self.s.ready.clear()
+        await self.s.enqueue("Предупреждение.", ttlMs=5, group="old")
+        await self.s.enqueue("Проверка.", group="new")
+        async with asyncio.timeout(3):
+            while not any(e["event"] == "dropped" for e in self.events):
+                await asyncio.sleep(0.005)
+            self.s.ready.set()
+            while not any(e["event"] == "boundary" for e in self.events):
+                await asyncio.sleep(0.005)
+        self.assertEqual(
+            [e["group"] for e in self.events if e["event"] == "phrase"], ["new"]
+        )
+        self.assertFalse(any(e["event"] == "stop" for e in self.events))
+
     async def test_capacity(self):
         self.s.ready.clear()
         for i in range(8):

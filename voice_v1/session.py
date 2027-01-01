@@ -167,10 +167,13 @@ class Session:
                 await asyncio.wait_for(self.ack.wait(), 120)
             timeout = 300 if req.provider == "serena" else 60
             # TTL is a deadline to START playback. Never cut a warning mid-word.
+            # Windows may fire the asyncio timer up to one clock tick early.
+            # Classify the timer we armed, not a second wall-clock reading.
+            remaining = req.remaining()
+            ttl_limited = first and remaining <= timeout
+            timer = asyncio.timeout(remaining if ttl_limited else timeout)
             try:
-                async with asyncio.timeout(
-                    min(timeout, req.remaining()) if first else timeout
-                ):
+                async with timer:
                     await self.ready.wait()
                     if hasattr(self.host, "render_request"):
                         pcm, info = await self.host.render_request(phrase, req)
@@ -178,7 +181,7 @@ class Session:
                         pcm, info = await self.host.render(phrase)
                     await self.ready.wait()
             except TimeoutError:
-                if first and req.remaining() <= 0:
+                if ttl_limited and timer.expired():
                     raise Expired()
                 raise
             if first and req.remaining() <= 0:

@@ -51,7 +51,7 @@ class Request:
         ttlMs=None,
         emotion=None,
     ):
-        now = time.monotonic()
+        now = time.perf_counter()
         if priority is None:
             priority = "high" if scene == "danger" else "normal"
         if priority not in RANK:
@@ -91,7 +91,7 @@ class Request:
         )
 
     def remaining(self):
-        return self.deadline - time.monotonic()
+        return self.deadline - time.perf_counter()
 
 
 class Lane:
