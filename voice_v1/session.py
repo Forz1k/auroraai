@@ -9,6 +9,13 @@ from datetime import datetime
 import numpy as np
 
 from . import VERSION
+from .routing import RANK, Request, capabilities, label
+
+
+class Expired(Exception):
+    pass
+
+
 from .listen import Gate, wake
 from .speech import SCENES, STATES, Mood, Profile, normalize
 
@@ -36,7 +43,10 @@ class Session:
         self.dictionary = {}
         self.gen = self.serial = self.played = 0
         self.active = self.listener = None
-        self.q = asyncio.Queue(8)
+        self.q = []
+        self.current = None
+        self.quality = "balanced"
+        self.provider = "baya"
         self.ready = asyncio.Event()
         self.ready.set()
         self.ack = asyncio.Event()
@@ -53,9 +63,10 @@ class Session:
 
     async def cancel(self, why="cancel"):
         async with self.playback_lock:
-            await self._cancel(why)
+            self.q.clear()
+            await self._interrupt(why)
 
-    async def _cancel(self, why):
+    async def _interrupt(self, why):
         self.gen += 1
         self.ready.set()
         self.ack.set()
@@ -63,71 +74,142 @@ class Session:
         if task:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        self.q = asyncio.Queue(8)
         self.pending.clear()
-        await self.emit("stop", reason=why, played=self.played, lastPhrase=self.last)
+        await self.emit(
+            "stop",
+            reason=why,
+            played=self.played,
+            lastPhrase=self.last,
+            **(self.current.meta() if self.current else {}),
+        )
+        self.current = None
         self.played = self.last = 0
 
-    async def enqueue(self, text, scene="chat"):
+    def _kick(self):
+        if self.q and not self.active and not self.closed:
+            self.active = asyncio.create_task(self.pump())
+
+    async def cancel_group(self, game, group):
+        pair = label(game), label(group)
+        async with self.playback_lock:
+            self.q[:] = [r for r in self.q if (r.game, r.group) != pair]
+            if self.current and (self.current.game, self.current.group) == pair:
+                await self._interrupt("group")
+                self._kick()
+            await self.emit("cancelledGroup", gameSession=game, group=group)
+
+    async def enqueue(self, text, scene="chat", **options):
+        if scene not in SCENES:
+            raise ValueError("context")
+        req = Request.make(
+            normalize(text, self.dictionary),
+            self.profile,
+            scene,
+            self.provider,
+            self.quality,
+            **options,
+        )
         async with self.playback_lock:
             if self.closed:
                 return
-            self._enqueue(text, scene)
-
-    def _enqueue(self, text, scene):
-        if self.q.full() or scene not in SCENES:
-            raise ValueError("queue or context")
-        text = normalize(text, self.dictionary)
-        self.q.put_nowait((text, self.profile, scene))
-        if not self.active:
-            self.active = asyncio.create_task(self.pump())
+            if len(self.q) >= 8:
+                if req.priority != "high" or self.q[-1].priority == "high":
+                    raise ValueError("queue")
+                dropped = self.q.pop()
+                await self.emit("dropped", reason="capacity", **dropped.meta())
+            if (
+                req.priority == "high"
+                and self.current
+                and self.current.priority != "high"
+            ):
+                await self._interrupt("priority")
+            self.q.append(req)
+            self.q.sort(key=lambda r: RANK[r.priority])
+            self._kick()
 
     async def pump(self):
         try:
-            while not self.q.empty():
-                text, p, scene = self.q.get_nowait()
+            while self.q:
+                req = self.current = self.q.pop(0)
                 self.played = self.last = 0
-                started = time.monotonic()
-                await self.emit("synthesis")
-                for phrase in self.mood.plan(text, p, scene):
-                    while len(self.pending) >= 2:
-                        self.ack.clear()
-                        await asyncio.wait_for(self.ack.wait(), 120)
-                    await asyncio.wait_for(self.ready.wait(), 120)
-                    pcm, info = await asyncio.wait_for(self.host.render(phrase), 60)
-                    await asyncio.wait_for(self.ready.wait(), 120)
-                    self.serial += 1
-                    self.pending[self.serial] = (len(pcm) // 2, phrase.text)
-                    await self.emit(
-                        "phrase",
-                        id=self.serial,
-                        plan=asdict(phrase),
-                        samples=len(pcm) // 2,
-                        readyMs=round((time.monotonic() - started) * 1000),
-                        **info,
-                    )
-                    for i in range(0, len(pcm), 9600):
-                        await asyncio.wait_for(self.ready.wait(), 120)
-                        await self.emit(
-                            "pcm",
-                            id=self.serial,
-                            data=base64.b64encode(pcm[i : i + 9600]).decode(),
-                        )
-                    await self.emit("boundary", id=self.serial)
-                while self.pending:
-                    self.ack.clear()
-                    await asyncio.wait_for(self.ack.wait(), 120)
-                await self.emit("end", played=self.played)
+                try:
+                    await self.play(req)
+                except Expired:
+                    await self.emit("dropped", reason="expired", **req.meta())
+                self.current = None
         except Exception as exc:
             self.gen += 1
             self.pending.clear()
-            self.q = asyncio.Queue(8)
+            self.q.clear()
             self.ready.set()
+            self.current = None
             self.active = None
             await self.emit("stop", reason=type(exc).__name__)
         finally:
             if self.active is asyncio.current_task():
                 self.active = None
+
+    async def play(self, req):
+        started = time.monotonic()
+        if req.remaining() <= 0:
+            raise Expired()
+        await self.emit("synthesis", **req.meta())
+        first = True
+        for phrase in self.mood.plan(req.text, req.profile, req.scene):
+            while len(self.pending) >= 2:
+                self.ack.clear()
+                await asyncio.wait_for(self.ack.wait(), 120)
+            timeout = 300 if req.provider == "serena" else 60
+            # TTL is a deadline to START playback. Never cut a warning mid-word.
+            try:
+                async with asyncio.timeout(
+                    min(timeout, req.remaining()) if first else timeout
+                ):
+                    await self.ready.wait()
+                    if hasattr(self.host, "render_request"):
+                        pcm, info = await self.host.render_request(phrase, req)
+                    else:
+                        pcm, info = await self.host.render(phrase)
+                    await self.ready.wait()
+            except TimeoutError:
+                if first and req.remaining() <= 0:
+                    raise Expired()
+                raise
+            if first and req.remaining() <= 0:
+                raise Expired()
+            self.serial += 1
+            self.pending[self.serial] = (len(pcm) // 2, phrase.text)
+            plan = asdict(phrase)
+            if req.provider == "serena":
+                plan = {"text": phrase.text, "gap_ms": phrase.gap_ms}
+            elif info.get("actualPace"):
+                plan["pace"] = info["actualPace"]
+            await self.emit(
+                "phrase",
+                id=self.serial,
+                plan=plan,
+                samples=len(pcm) // 2,
+                readyMs=round((time.monotonic() - started) * 1000),
+                **req.meta(),
+                **info,
+            )
+            if first and req.remaining() <= 0:
+                self.pending.pop(self.serial, None)
+                raise Expired()
+            first = False
+            raw = memoryview(pcm)
+            for i in range(0, len(pcm), 9600):
+                await asyncio.wait_for(self.ready.wait(), 120)
+                await self.emit(
+                    "pcm",
+                    id=self.serial,
+                    data=base64.b64encode(raw[i : i + 9600]).decode(),
+                )
+            await self.emit("boundary", id=self.serial)
+        while self.pending:
+            self.ack.clear()
+            await asyncio.wait_for(self.ack.wait(), 120)
+        await self.emit("end", played=self.played, **req.meta())
 
     async def unlisten(self):
         task, self.listener = self.listener, None
@@ -201,7 +283,41 @@ class Session:
     async def dispatch(self, m):
         op = m["op"]
         if op == "speak":
-            await self.enqueue(m["text"], m.get("context", "chat"))
+            await self.enqueue(
+                m["text"],
+                m.get("context", "chat"),
+                **{
+                    k: m[k]
+                    for k in (
+                        "priority",
+                        "source",
+                        "gameSession",
+                        "group",
+                        "ttlMs",
+                        "emotion",
+                    )
+                    if k in m
+                },
+            )
+        elif op == "cancelGroup":
+            await self.cancel_group(m["gameSession"], m["group"])
+        elif op == "route":
+            provider = m.get("provider", self.provider)
+            quality = m["quality"]
+            routes = capabilities(self.host)
+            if provider not in routes or quality not in routes[provider]["modes"]:
+                await self.emit("error", code="route_unavailable")
+                return
+            if provider != self.provider and m.get("confirmVoice") is not True:
+                await self.emit("error", code="identity_confirmation_required")
+                return
+            self.provider, self.quality = provider, quality
+            await self.emit(
+                "route",
+                provider=provider,
+                quality=quality,
+                identity=routes[provider]["identity"],
+            )
         elif op == "cancel":
             await self.cancel()
         elif op == "pause":
@@ -265,6 +381,10 @@ class Session:
             await self.emit(
                 op,
                 version=VERSION,
+                voices=capabilities(self.host),
+                provider=self.provider,
+                quality=self.quality,
+                criticalCache=bool(getattr(self.host, "cues", {})),
                 voice=self.host.tts.identity,
                 sha=self.host.tts.sha,
                 providers=self.host.providers,
@@ -280,7 +400,9 @@ class Session:
                 op,
                 active=bool(self.active),
                 paused=not self.ready.is_set(),
-                queued=self.q.qsize(),
+                queued=len(self.q),
+                provider=self.provider,
+                quality=self.quality,
                 listening=bool(self.listener),
                 pending=len(self.pending),
                 played=self.played,

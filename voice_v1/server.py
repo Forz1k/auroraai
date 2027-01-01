@@ -6,6 +6,7 @@ import hmac
 import json
 import secrets
 import sys
+import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -13,20 +14,33 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 from .local import MODELS, Baya, Decoder
+from .routing import CUES, Lane
 from .session import Session
+from .speech import Mood, Profile
 
 
 class Host:
-    def __init__(self, root, threads):
+    def __init__(self, root, threads, serena=None, warm=False):
         self.root = root
         self.tts = Baya(root, threads)
+        self.voices = {"baya": self.tts}
+        if serena:
+            from .serena import Serena
+
+            self.voices["serena"] = Serena(root, threads, serena)
+        self.lane = Lane()
+        self.cues = {}
+        if warm:
+            for cue in CUES:
+                phrase = next(Mood().plan(cue, Profile(adaptive=False)))
+                self.cues[cue] = self.tts.render(phrase)[0]
         self.providers = [
             name for name, folder in MODELS.items() if (root / folder).is_dir()
         ]
         self.ttspool = ThreadPoolExecutor(1)
         self.asrpool = ThreadPoolExecutor(1)
         self.decoder = None
-        self.tts_lock = asyncio.Lock()
+
         self.asr_lock = asyncio.Lock()
 
     @staticmethod
@@ -49,7 +63,30 @@ class Host:
         return await asyncio.shield(job)
 
     async def render(self, p):
-        return await self.serialized(self.tts_lock, self.ttspool, self.tts.render, p)
+        return await self.lane.run(self.ttspool, self.tts.render, p, "normal")
+
+    async def render_request(self, p, request):
+        if (
+            request.provider == "baya"
+            and request.priority == "high"
+            and request.quality == "fast"
+            and p.text in self.cues
+        ):
+            return self.cues[p.text], dict(
+                mode="critical_cache", words=[], focus=[], actualPace=104
+            )
+        t = time.monotonic()
+
+        def execute(phrase):
+            start = time.monotonic()
+            pcm, meta = self.voices[request.provider].render(phrase)
+            return pcm, dict(
+                meta,
+                queueMs=round((start - t) * 1000, 2),
+                computeMs=round((time.monotonic() - start) * 1000, 2),
+            )
+
+        return await self.lane.run(self.ttspool, execute, p, request.priority)
 
     def recognize(self, name, pcm):
         if not self.decoder or self.decoder.name != name:
@@ -93,7 +130,14 @@ def application(host, key, port):
                 await ws.close(code=1008)
                 return ws
             await s.dispatch(dict(op="capabilities"))
+            last, tokens = time.monotonic(), 100.0
             async for msg in ws:
+                now = time.monotonic()
+                tokens = min(100, tokens + (now - last) * 60) - 1
+                last = now
+                if tokens < 0:
+                    await ws.close(code=1008)
+                    break
                 try:
                     if msg.type == WSMsgType.BINARY:
                         if not s.listener:
@@ -150,14 +194,20 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--models", type=Path, required=True)
     parser.add_argument("--port", default=48761, type=int)
-    parser.add_argument("--threads", default=2, type=int)
+    parser.add_argument("--threads", default=1, type=int)
+    parser.add_argument(
+        "--serena",
+        choices=["float32", "bf16"],
+        help="Load optional local CustomVoice alongside Baya",
+    )
+    parser.add_argument("--warm-cues", action="store_true")
     parser.add_argument("--open", action="store_true")
     args = parser.parse_args()
     if not args.open and not sys.stdout.isatty():
         parser.error(
             "Use --open or an interactive terminal. Do not log the pairing link."
         )
-    host = Host(args.models, args.threads)
+    host = Host(args.models, args.threads, args.serena, args.warm_cues)
     key = secrets.token_urlsafe(32)
     app = application(host, key, args.port)
     url = f"http://127.0.0.1:{args.port}/#" + key

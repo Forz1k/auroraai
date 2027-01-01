@@ -13,3 +13,5 @@ __pycache__/
 /.voice/
 /voice-models/
 .ruff_cache/
+/.voice11/
+/.setup-*/

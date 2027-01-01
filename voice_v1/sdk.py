@@ -22,8 +22,19 @@ class Client:
             self.epoch += 1
         await self.ws.send_json(dict(op=op, **kw))
 
-    async def speak(self, text, context="chat"):
-        await self.command("speak", text=text, context=context)
+    async def speak(self, text, context="chat", **options):
+        await self.command("speak", text=text, context=context, **options)
+
+    async def cancel_group(self, game_session, group):
+        await self.command("cancelGroup", gameSession=game_session, group=group)
+
+    async def route(self, quality, provider=None, confirm_voice=False):
+        await self.command(
+            "route",
+            quality=quality,
+            confirmVoice=confirm_voice,
+            **({"provider": provider} if provider else {}),
+        )
 
     async def events(self):
         async for message in self.ws:

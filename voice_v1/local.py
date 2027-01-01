@@ -16,7 +16,7 @@ MODELS = {
 
 
 class Decoder:
-    def __init__(self, root, name):
+    def __init__(self, root, name, threads=1):
         self.name = name
         folder = Path(root) / MODELS[name]
         if name == "vosk":
@@ -27,7 +27,7 @@ class Decoder:
         else:
             import sherpa_onnx as sh
 
-            params = dict(tokens=str(folder / "tokens.txt"), num_threads=2)
+            params = dict(tokens=str(folder / "tokens.txt"), num_threads=threads)
             if name == "giga":
                 self.model = sh.OfflineRecognizer.from_nemo_ctc(
                     model=str(folder / "model.int8.onnx"), **params
