@@ -1,0 +1,77 @@
+d953327ac4d3a2bdb392ec49bf1c65a4488505e8 V62: one-use typed local workflow proposal with explicit local Aurora consent
+2a956be1f17eba279ea0fc4c14cbd15d4883342f Fix strict Clippy errors in synthetic appearance render and tests
+da6c31b75c46e8dc07380b23126467cf679bacfe Add typed local NEXORA appearance preview proposal (V52)
+a0d5f0e4012a049e40e798831f2bc90c9fccc54e Keep installer and portable CI artifacts restricted to private repositories
+351b82fc37a8df984df8915bc0d0c546d55cf46d Add explicit one-shot completed-response transfer to NEXORA
+7dd6bab2f176a0142bb48532d7262eba7519d713 Aurora: owner-confirmed approved-only one-shot speech with package identity gate
+c5afd7f01b1a975bbc457cda9078bf3697a57394 Aurora proposal: import existing eframe egui namespace in Desktop module
+a3fa29f9c97660ddda0957f20ac0f7f876057f31 Aurora proposal: keep owner revoke panel lint clean
+516a70958692ed3ca64cab9c95152ca6d02c6c8d Aurora: explicit one-use authenticated encrypted local proposal transport
+84f5239af07e9cf4b5d6e2f640396b1be48c4c6b Aurora: bounded owner-confirmed conversation-only protocol 2
+65dfb2d3e5edcdce7170f867a711a625ecd9002d QA: fetch every pinned public crate for offline integration
+c5d24c55603fe59d527c8aa8f5f68632b69b95df QA: prepare official offline cross-build toolchain without private application assets
+0cbac526c261d7abe58c428ff235c58e6b708905 QA: include pinned base history for source export
+17950c408c8cf12f8ba4c96dd28804e9408bf201 QA: fetch exact base parent for private source snapshot
+e94068d782fa632250af64a2542d6b74d8423ddd QA: V12 acknowledged audio mirror and isolated Windows regressions
+89e60aa9440986cb0402145782df7cf50db4d847 QA: compile actual V11 host IPC adapter on Windows (partial gate)
+c5bcfb26bed4abab302916556cb41546be7f33ea ci: provision pinned Python 3.12 for voice protocol QA
+f996d0845f8cf829ccb388e312de1488b8e5cbba Add opt-in local Voice A prosody integration and guarded QA
+2d9358dda4ab0baaa6633bcff422b251f7bcea5e Read the synthetic SQLite database with shared access during live installer refusal QA
+9acea9b74b60acc1ebb64179f444255984231ab2 Resolve the hosted standard user's profile by SID before verifying shell directories
+54f17b9adbfc64f1c85e8d787eeee41b7a57d424 Fix Windows installer QA account description exceeding the 48-character limit
+fdd3f4db50ad197f61873e4343328d911c43c4ff V9.1: integrate closed NVML diagnostics and retain verified Inno engine checks
+9f65a2d2df51a0f554a8a8a183bad962da18ce9c Record gated Hybrid Cinematic 2.5D V1 diagnostic checkpoint
+66949e1468fc3ba39fa106691e470024cd84e999 V9.0: verify exact Inno engine version at successful compile
+558b8383a5750f2574b9bdffc79a00c913d341ce Isolated formatting-only QA for V9.1 source
+be0fab591531912350fa535bb5c6b1bd99a2d132 V9.1: closed NVML diagnostics without weakening loader
+ab979ec2ffe6e2a17334f67b368e677e69945cfa Format V9.0 per-user installation layout with hosted rustfmt
+997ccf776b4155219181531526f2cbbc08b1a4c1 Isolated formatting-only QA for V9 source
+d5a020a11c536418bc65edecb9e5237fd94d7820 V9.0: package private offline per-user Windows setup from verified portable
+270fc8d2cd7f5109b96236a9b339dc7ba29caa59 V8.1: decode fixed-size hex pairs after exact length validation
+e5442939d66bc50c40f2e163e26c2120f0bfacc0 Format V8.0 local SDK with hosted rustfmt
+4a3d8b1daf12372187af62594983f0806efb5ea3 Isolated V8.0 rustfmt and source checks
+33fd823f02fff3652a4fb8aec35171e7536526bb V8.0 explicitly paired one-session local SDK host and client
+408ab451064156c382714b4ba77f4a873f8ed708 Format V7.2 fixed transport diagnostic with hosted rustfmt
+c91e1d041ed92e57b3f6ae4151779f18bfc502ef Isolated V7.2 rustfmt and source checks
+6d34cf2fcf9d7036da3be8b01f847f5137740c3f V7.2 explicit fixed-sentinel Responses transport QA
+cf449dee1dc674f5ae910c52c73ac7ec9311a72a Format V7.1 NVML device telemetry with hosted rustfmt
+d6a381b68875182df39d669eafecb7112a02665f Isolated V7.1 rustfmt and source checks
+208871a5a7e2a6e07ec5a7becb4b8ffc6659a543 V7.1 optional read-only NVIDIA device counters in manual snapshots
+7998afd385b6764df17ccf87933a1013753157ae Format V7.0 local game diagnostics with hosted rustfmt
+cdc11c314030b20842ad4a4913a0761fed25c601 Isolated V7.0 rustfmt and source checks
+be4c778bd4f505810080020b13035996205de3c2 V7.0 explicit local gaming diagnostic sessions
+537ba7a4e39774ae8781efe44306e84edd308b6b Format V6.3 SIWC diagnostics with hosted rustfmt
+c3cf8a01dc3e432c20be0c385e4c280d1eaa15cd Isolated V6.3 rustfmt and source checks
+eff7c1021996e5343aa076871d2672a056e96311 V6.3 classify rejected SIWC responses without accepting untyped streams
+8a240802f5dfdfab3c5d4cfcd1abc8c93fa8b77f Build V2 anatomy and modular wardrobe study with shared skeleton, visual comparison and QA
+e4607524af0bbdacd7765e643419c84c6deff409 Format V6.2 utility handoff using isolated rustfmt
+4d635a6e9df034a269f57f470cfb01b0ebef76bb Isolated V6.2 rustfmt and source checks
+65d8f100893f1e3990f06afba0e84c75d5cdecf3 Require observed owned-window close in desktop QA
+22bb5fa61f0da381974e21eccbfdfffd163a41e4 Add explicitly reviewed one-shot Windows utility launch
+6409b584a51f728d0118a19c9fad389099b7a2b7 Format V6.1 process summary with verified hosted rustfmt
+242ddc45a0c1fafceb2ca2e1e99d595efbfa0ece Isolated V6.1 rustfmt and source checks (not product branch)
+8ed186706ef22a395dd28fda4ee2f5e1e32826b3 Add consent-bound Windows process summary without collecting process identifiers
+e2aa715629b4723ec9fb9f49bea467b0d6ea2022 Format V6.0 action engine with isolated hosted rustfmt
+1ddd7021ccadd3d0bb39a1f7625931cb3017826d Preserve frame deadlines and reset pacing on visibility changes
+fb0b3c5037926c87f5ad729cf2f0f598959b2c2e Isolated formatting-only CI for V6.0 (no release)
+7d23bfe664fc00b80f29540be4e94c26a82a7e54 Aurora V6.0 local reviewed action engine candidate for QA
+300482b66a2c812cd2127d2bd9075b6e3f5ea809 Add isolated Aurora Character Foundation V1 model generator, offline Studio and QA harnesses
+fd2714379533a1ba914c4e87fe73a9b136fc25b5 Format V5.2 personality sources with isolated hosted rustfmt
+01d1a8e5d2a95507520cde3407710e0513771a99 Isolated formatting-only CI for V5.2 (no release)
+20b30c69cc66dc37c276c7cf5221706960887a39 Aurora V5.2 personality settings candidate for QA
+24aab0085692d072d3332dd5226fd78401a071ac Specify f32 stroke widths for current Rust lint gate
+363f9a7626850c7a794dd6ee32950546b46b2fda Format V5.1 presence views with isolated hosted rustfmt
+3221ca17c55b4e33fc12e5af1d9bb68be54fd473 Isolated formatting-only CI for V5.1 (no release)
+1180877bc91c7bb91f4ae8f03b5ea8de99fd626c Aurora V5.1 in-window presence modes candidate for QA
+c36ab58168cda7408674c289c83b3be7ac227538 Format V5 presence sources with isolated hosted rustfmt
+13833151d986cd5fd3bac6ee8b0d34bd151402ed Isolated formatting-only CI for V5 (no release)
+eebf406e4a05d7a19d847129e74b9ed6e7ee78e0 Aurora V5 presence preview candidate for QA
+f71523807d4b488e9be6bf6436df4a94bbf62554 Report success only after all hosted OCR assertions and fixture cleanup
+1620633ce43db957a7f124717eb326e6a9e149f1 Fix hosted OCR negative ACL fixture without SID-to-name resolution
+a6c2030da04e39920041e67b6e94d7d46cf44220 Aurora V4 preview: private project memory, local OCR and ChatGPT transport diagnostics
+9be132b240dae3840c4b34fbb6b3b189a2cb85aa QA delivery: temporary exact Aurora V3 portable archive
+1478a392f6fbf007be6ec02088f593a762f80813 V3: secure ChatGPT plan provider, local routing and Voice A refinement
+e4be9d14da5f3efe2b86f8b45394e83a8e05e9e3 Integrate cancellable runtime, streaming speech workers, scoped Windows tools and local history
+7dd1634fd77f784e6c7228913470e204e481a127 Upgrade bundled SQLite after RustSec audit and correct license workflow
+a40e6b005e482f67c7db5d73642c875ac4c8cc81 Build Windows assistant with local speech, SQLite memory, permission checks and QA
+560894365d15b87142cf34b23c530eff4809da61 Initialize Aurora AI workspace exclusions

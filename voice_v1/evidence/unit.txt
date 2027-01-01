@@ -1,0 +1,23 @@
+test_cancel_during_inference_then_resume (voice_v1.test_engine.Concurrency.test_cancel_during_inference_then_resume) ... ok
+test_interrupt_stops_stream (voice_v1.test_engine.Concurrency.test_interrupt_stops_stream) ... ok
+test_ack (voice_v1.test_engine.Lifecycle.test_ack) ... ok
+test_cancel_race (voice_v1.test_engine.Lifecycle.test_cancel_race) ... ok
+test_cloud_disabled_and_disconnect (voice_v1.test_engine.Lifecycle.test_cloud_disabled_and_disconnect) ... ok
+test_pause_queue (voice_v1.test_engine.Lifecycle.test_pause_queue) ... ok
+test_private (voice_v1.test_engine.Lifecycle.test_private) ... ok
+test_provider_failure (voice_v1.test_engine.Lifecycle.test_provider_failure) ... ok
+test_socket_auth (voice_v1.test_engine.Lifecycle.test_socket_auth) ... ok
+test_stream (voice_v1.test_engine.Lifecycle.test_stream) ... ok
+test_corpus (voice_v1.test_engine.Text.test_corpus) ... ok
+test_history (voice_v1.test_engine.Text.test_history) ... ok
+test_invalid (voice_v1.test_engine.Text.test_invalid) ... ok
+test_long (voice_v1.test_engine.Text.test_long) ... ok
+test_mirror (voice_v1.test_engine.Text.test_mirror) ... ok
+test_names (voice_v1.test_engine.Text.test_names) ... ok
+test_numeric (voice_v1.test_engine.Text.test_numeric) ... ok
+test_wake (voice_v1.test_engine.Text.test_wake) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 0.354s
+
+OK

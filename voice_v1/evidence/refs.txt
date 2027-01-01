@@ -1,0 +1,29 @@
+8a240802f5dfdfab3c5d4cfcd1abc8c93fa8b77f origin/feature/aurora-character-system Build V2 anatomy and modular wardrobe study with shared skeleton, visual comparison and QA
+9f65a2d2df51a0f554a8a8a183bad962da18ce9c origin/feature/hybrid-cinematic-2-5d-v1 Record gated Hybrid Cinematic 2.5D V1 diagnostic checkpoint
+2d9358dda4ab0baaa6633bcff422b251f7bcea5e origin/feature/native-v1 Read the synthetic SQLite database with shared access during live installer refusal QA
+2a956be1f17eba279ea0fc4c14cbd15d4883342f origin/feature/nexora-appearance-v52 Fix strict Clippy errors in synthetic appearance render and tests
+7dd6bab2f176a0142bb48532d7262eba7519d713 origin/feature/nexora-approved-one-shot-voice Aurora: owner-confirmed approved-only one-shot speech with package identity gate
+84f5239af07e9cf4b5d6e2f640396b1be48c4c6b origin/feature/nexora-conversation-v2 Aurora: bounded owner-confirmed conversation-only protocol 2
+c5afd7f01b1a975bbc457cda9078bf3697a57394 origin/feature/nexora-proposal-v2 Aurora proposal: import existing eframe egui namespace in Desktop module
+a0d5f0e4012a049e40e798831f2bc90c9fccc54e origin/feature/nexora-reply-v2 Keep installer and portable CI artifacts restricted to private repositories
+d953327ac4d3a2bdb392ec49bf1c65a4488505e8 origin/feature/nexora-workflow-v62 V62: one-use typed local workflow proposal with explicit local Aurora consent
+c5bcfb26bed4abab302916556cb41546be7f33ea origin/feature/voice-prosody-v1 ci: provision pinned Python 3.12 for voice protocol QA
+560894365d15b87142cf34b23c530eff4809da61 origin/main Initialize Aurora AI workspace exclusions
+89e60aa9440986cb0402145782df7cf50db4d847 origin/qa/character-v11-windows-ipc QA: compile actual V11 host IPC adapter on Windows (partial gate)
+0cbac526c261d7abe58c428ff235c58e6b708905 origin/qa/character-v12-host-sync QA: include pinned base history for source export
+13833151d986cd5fd3bac6ee8b0d34bd151402ed origin/qa/format-v5-6587592 Isolated formatting-only CI for V5 (no release)
+3221ca17c55b4e33fc12e5af1d9bb68be54fd473 origin/qa/format-v51-b950912 Isolated formatting-only CI for V5.1 (no release)
+01d1a8e5d2a95507520cde3407710e0513771a99 origin/qa/format-v52-3ff051a Isolated formatting-only CI for V5.2 (no release)
+fb0b3c5037926c87f5ad729cf2f0f598959b2c2e origin/qa/format-v60-262b745 Isolated formatting-only CI for V6.0 (no release)
+242ddc45a0c1fafceb2ca2e1e99d595efbfa0ece origin/qa/format-v61-9dcb773 Isolated V6.1 rustfmt and source checks (not product branch)
+4d635a6e9df034a269f57f470cfb01b0ebef76bb origin/qa/format-v62-0065337 Isolated V6.2 rustfmt and source checks
+c3cf8a01dc3e432c20be0c385e4c280d1eaa15cd origin/qa/format-v63-e14e0a2 Isolated V6.3 rustfmt and source checks
+cdc11c314030b20842ad4a4913a0761fed25c601 origin/qa/format-v70-0d4e0a4 Isolated V7.0 rustfmt and source checks
+d6a381b68875182df39d669eafecb7112a02665f origin/qa/format-v71-3b923c7 Isolated V7.1 rustfmt and source checks
+c91e1d041ed92e57b3f6ae4151779f18bfc502ef origin/qa/format-v72-5b2eff7 Isolated V7.2 rustfmt and source checks
+4a3d8b1daf12372187af62594983f0806efb5ea3 origin/qa/format-v80-f0739a9 Isolated V8.0 rustfmt and source checks
+997ccf776b4155219181531526f2cbbc08b1a4c1 origin/qa/format-v90-26b8f621 Isolated formatting-only QA for V9 source
+558b8383a5750f2574b9bdffc79a00c913d341ce origin/qa/format-v91-ed57d955 Isolated formatting-only QA for V9.1 source
+9be132b240dae3840c4b34fbb6b3b189a2cb85aa origin/qa/portable-v3-download QA delivery: temporary exact Aurora V3 portable archive
+65dfb2d3e5edcdce7170f867a711a625ecd9002d origin/qa/workspace-integration-deps QA: fetch every pinned public crate for offline integration
+c5d24c55603fe59d527c8aa8f5f68632b69b95df origin/qa/workspace-integration-toolchain QA: prepare official offline cross-build toolchain without private application assets

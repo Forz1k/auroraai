@@ -1,0 +1,4 @@
+e1291d704460cab4a01716081170c86c12f6b15338a1534f71cc5956922adb52  ../target/stt-input/sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16.tar.bz2
+d6a651569aacc9a177259fa54705dd76acae23f6a4d62ea6797bd220d4b57163  ../target/stt-input/sherpa-onnx-zipformer-ru-int8-2025-04-20.tar.bz2
+8a0d6a0d23c3421f50c575bcf65d875cd19dadae2f7cabb415024f81b65178b1  ../target/stt-input/test.tar.gz
+cd54f261220f49afbb4c128633a737eca4a22f6c0a8233d3cc891478d06676e6  ../target/stt-input/test.tsv

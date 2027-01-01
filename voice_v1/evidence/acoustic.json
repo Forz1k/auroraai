@@ -1,0 +1,278 @@
+{
+  "dialog1.wav": {
+    "durationSec": 104.18758333333334,
+    "pcmSha256": "02b22b19e87398cfe3c5be2e23699a58e5b9f77163b82e60040a7696c6636a10",
+    "peak": 0.91998291015625,
+    "nearFullScaleSamples": 0
+  },
+  "dialog2.wav": {
+    "durationSec": 82.5030625,
+    "pcmSha256": "17ce63805f1c2b3ac244b8ebca825dcf0dff06b6f29d4e6d3fc4946e1df517a4",
+    "peak": 0.91998291015625,
+    "nearFullScaleSamples": 0
+  },
+  "scene01_0.wav": {
+    "durationSec": 3.214,
+    "pcmSha256": "2b2bd030a0807e42fa0cf288c36695bf6a733566920e58cca55342bb7a700ccd",
+    "peak": 0.91998291015625,
+    "nearFullScaleSamples": 0
+  },
+  "scene01_1.wav": {
+    "durationSec": 10.871979166666666,
+    "pcmSha256": "5c00754d63c5516cd9b8412ac7ac8cf5b586876740909fa2d3b6cc09c95a5c65",
+    "peak": 0.848724365234375,
+    "nearFullScaleSamples": 0
+  },
+  "scene02_0.wav": {
+    "durationSec": 3.6245,
+    "pcmSha256": "0c5566d143e959cd12fbba9210e108022320c785deeb2670f19455162f5bce1b",
+    "peak": 0.90643310546875,
+    "nearFullScaleSamples": 0
+  },
+  "scene02_1.wav": {
+    "durationSec": 12.3875,
+    "pcmSha256": "ef5993523df2c5e84eb4a3ebcb77223f9989656893597954a3a382778fa6832f",
+    "peak": 0.90643310546875,
+    "nearFullScaleSamples": 0
+  },
+  "scene03_0.wav": {
+    "durationSec": 5.0355,
+    "pcmSha256": "6e71ba9db13ad156dde860ceaf7cd21c0efb94a401a926aed4d15ce6d4b4b2ab",
+    "peak": 0.91998291015625,
+    "nearFullScaleSamples": 0
+  },
+  "scene03_1.wav": {
+    "durationSec": 16.819,
+    "pcmSha256": "cd623dd4b0adeff0dae875d5f24f4d10fed584f333662c9944cfabdc435a6672",
+    "peak": 0.91998291015625,
+    "nearFullScaleSamples": 0
+  },
+  "scene04_0.wav": {
+    "durationSec": 3.2415,
+    "pcmSha256": "ed3e26c2aace47460fdd943d9e61f2a0f4e759996c13320269ffa98f827fb72c",
+    "peak": 0.81365966796875,
+    "nearFullScaleSamples": 0
+  },
+  "scene04_1.wav": {
+    "durationSec": 14.875145833333333,
+    "pcmSha256": "44cfc90410ac6a10110632b7a167238cab19ac06b1230c0a4f8be340dea4f592",
+    "peak": 0.81365966796875,
+    "nearFullScaleSamples": 0
+  },
+  "scene05_0.wav": {
+    "durationSec": 2.9605,
+    "pcmSha256": "f5b02405808ed88404f5acec505460e71a4234e25acdf5f2e3047e90eb0a1401",
+    "peak": 0.741943359375,
+    "nearFullScaleSamples": 0
+  },
+  "scene05_1.wav": {
+    "durationSec": 12.3305,
+    "pcmSha256": "75d08d118d51e092bb9199f34596b3211ad88364f74438846b39d958adfef449",
+    "peak": 0.721893310546875,
+    "nearFullScaleSamples": 0
+  },
+  "scene06_0.wav": {
+    "durationSec": 3.187,
+    "pcmSha256": "294968e3ad2f8b04de18050a45c1497311253b6f8953ddcbf2d5f8ddee265e02",
+    "peak": 0.69683837890625,
+    "nearFullScaleSamples": 0
+  },
+  "scene06_1.wav": {
+    "durationSec": 11.484,
+    "pcmSha256": "9e9335de1672d17afd443ea86c454a4f515d75900242aadaea63d60910db37bb",
+    "peak": 0.91998291015625,
+    "nearFullScaleSamples": 0
+  },
+  "scene07_0.wav": {
+    "durationSec": 2.134,
+    "pcmSha256": "ccc075239704fc82dd197135d310d9dcec4560796a1423bad23b5d905b3f7710",
+    "peak": 0.64422607421875,
+    "nearFullScaleSamples": 0
+  },
+  "scene07_1.wav": {
+    "durationSec": 12.7405,
+    "pcmSha256": "b675074becf270be3a01b6f69179a5e038a9713a259401ee448c9282366a3e8c",
+    "peak": 0.84930419921875,
+    "nearFullScaleSamples": 0
+  },
+  "scene08_0.wav": {
+    "durationSec": 2.4605,
+    "pcmSha256": "d54074c40bb46a0bb1c911eeacc2e79fa5dafd04674979229aa437554c59ab6f",
+    "peak": 0.784423828125,
+    "nearFullScaleSamples": 0
+  },
+  "scene08_1.wav": {
+    "durationSec": 11.5055,
+    "pcmSha256": "0e8c105cd0e93c96feb7bb9915fceca56900c9ea9f3e6c1a95bf812941c1c16b",
+    "peak": 0.91998291015625,
+    "nearFullScaleSamples": 0
+  },
+  "scene09_0.wav": {
+    "durationSec": 4.932083333333333,
+    "pcmSha256": "0f0f6ad68950ca5d6f69e623d9942f65a8046faa79c60fc1475fa52af1195487",
+    "peak": 0.91998291015625,
+    "nearFullScaleSamples": 0
+  },
+  "scene09_1.wav": {
+    "durationSec": 13.1169375,
+    "pcmSha256": "e0464396358d1c9c94cb2020ccc75b3d6fa5fa4fed979183c69f4ba5a5f89f38",
+    "peak": 0.91998291015625,
+    "nearFullScaleSamples": 0
+  },
+  "scene10_0.wav": {
+    "durationSec": 5.023,
+    "pcmSha256": "89e3045a9d2a3fff61f8a3e4eae51991faae885090162b3e26619b976e04fa3c",
+    "peak": 0.873138427734375,
+    "nearFullScaleSamples": 0
+  },
+  "scene10_1.wav": {
+    "durationSec": 13.689583333333333,
+    "pcmSha256": "acd89289d387138e10362294a4915f41f26172822ecfe218947a1fb0bc579350",
+    "peak": 0.868865966796875,
+    "nearFullScaleSamples": 0
+  },
+  "scene11_0.wav": {
+    "durationSec": 3.448,
+    "pcmSha256": "ac29ff23fa6a0fc808854aa7e5663264fd426e7b3c84fad31b2246009db73c8b",
+    "peak": 0.75408935546875,
+    "nearFullScaleSamples": 0
+  },
+  "scene11_1.wav": {
+    "durationSec": 11.0065,
+    "pcmSha256": "edb09bd26b1f6f5fcc73960199801dd5e4d212febe285c319aa0d484f116459f",
+    "peak": 0.91998291015625,
+    "nearFullScaleSamples": 0
+  },
+  "scene12_0.wav": {
+    "durationSec": 4.9355,
+    "pcmSha256": "91d8e6483870461078be9335bd954840a82002a431417d384ae8d427ac1d0c06",
+    "peak": 0.76312255859375,
+    "nearFullScaleSamples": 0
+  },
+  "scene12_1.wav": {
+    "durationSec": 14.935479166666667,
+    "pcmSha256": "008bcb75f7f8e078c970de33c15d0788314748aa9fd12477a91ddd28d2db4491",
+    "peak": 0.82281494140625,
+    "nearFullScaleSamples": 0
+  },
+  "take0.wav": {
+    "durationSec": 8.1775,
+    "pcmSha256": "e55dbfb0a374bb3528b00365a3143c93341f42fbe604319b8b8c99c68bda1abf",
+    "peak": 0.9342041015625,
+    "nearFullScaleSamples": 0,
+    "f0HzP10_50_90": [
+      208.1513113525565,
+      237.57371731945992,
+      279.63508961982103
+    ],
+    "zipHyp": "илья привет как у тебя сегодня дела не спеши я рядом получилось и даже без перезагрузки"
+  },
+  "take1.wav": {
+    "durationSec": 8.2275,
+    "pcmSha256": "0afddb9e6db509f2597796540d4aab13fdf9f129abb7e4a25b6cf2a449060561",
+    "peak": 0.9342041015625,
+    "nearFullScaleSamples": 0,
+    "f0HzP10_50_90": [
+      207.92222235749233,
+      237.96058780881057,
+      279.437246520259
+    ],
+    "zipHyp": "илья привет как у тебя сегодня дела не спеши я рядом получилось и даже без перезагрузки"
+  },
+  "take2.wav": {
+    "durationSec": 7.915,
+    "pcmSha256": "3d7d68828fc9546c9b32158ccafdf620b64a596e6efee3b5c98d96cd19507bdf",
+    "peak": 0.930145263671875,
+    "nearFullScaleSamples": 0,
+    "f0HzP10_50_90": [
+      208.16737540258077,
+      238.06698846375463,
+      278.5535261685607
+    ],
+    "zipHyp": "илья привет как у тебя сегодня дела не спеши я рядом получилось и даже без перезагрузки"
+  },
+  "take3.wav": {
+    "durationSec": 7.7275,
+    "pcmSha256": "6a1e4f5e401eeda99de148df811cd8238967e2bd10f5131bccdbe9ec0046996a",
+    "peak": 0.9342041015625,
+    "nearFullScaleSamples": 0,
+    "f0HzP10_50_90": [
+      208.1513113525565,
+      237.57371731945992,
+      279.63508961982103
+    ],
+    "zipHyp": "илья привет как у тебя сегодня дела не спеши я рядом получилось и даже без перезагрузки"
+  },
+  "take4.wav": {
+    "durationSec": 9.3175,
+    "pcmSha256": "514ac30689d11ece8c65dc5ff4b5b0230843c9862c1d51734afae75318317a1a",
+    "peak": 0.9342041015625,
+    "nearFullScaleSamples": 0,
+    "f0HzP10_50_90": [
+      208.29497464718227,
+      237.6946852454975,
+      279.46568187661217
+    ],
+    "zipHyp": "илья привет как у тебя сегодня дела не спеши я рядом получилось и даже без перезагрузки"
+  },
+  "take5.wav": {
+    "durationSec": 8.1775,
+    "pcmSha256": "b656c2c9bea461f9095a0383b4e396e9fdff4d0c18b800feea40f34f9e9d156a",
+    "peak": 0.91998291015625,
+    "nearFullScaleSamples": 0,
+    "f0HzP10_50_90": [
+      199.65586819290394,
+      239.88696928513178,
+      291.25020443205995
+    ],
+    "zipHyp": "илья привет как у тебя сегодня дела не спеши я рядом получилось и даже без перезагрузки"
+  },
+  "take6.wav": {
+    "durationSec": 8.542291666666667,
+    "pcmSha256": "43e5d7662be3753c7c1a1d27d5fca46b2559eb8fac653d1fa5e504f060150b4c",
+    "peak": 0.9342041015625,
+    "nearFullScaleSamples": 0,
+    "f0HzP10_50_90": [
+      206.25945597640722,
+      238.6036347704282,
+      278.6168995951465
+    ],
+    "zipHyp": "илья привет как у тебя сегодня дела не спеши я рядом получилось и даже без перезагрузки"
+  },
+  "take7.wav": {
+    "durationSec": 8.3265,
+    "pcmSha256": "a95ad5d7d8f052b7255acac7a4d75b55d9ae24d00e339e3c16cd1d40e98b8ef6",
+    "peak": 0.9342041015625,
+    "nearFullScaleSamples": 0,
+    "f0HzP10_50_90": [
+      208.1056620122819,
+      237.7315713425833,
+      279.4618134582643
+    ],
+    "zipHyp": "илья привет как у тебя сегодня дела не спеши я рядом получилось и даже без перезагрузки"
+  },
+  "take8.wav": {
+    "durationSec": 8.018,
+    "pcmSha256": "7a57876267829ef65c3e5e022c730a61a6ada9315f6fc2e6505661d03f9357ed",
+    "peak": 0.9342041015625,
+    "nearFullScaleSamples": 0,
+    "f0HzP10_50_90": [
+      207.95271292890072,
+      237.85188555737585,
+      279.6336740856095
+    ],
+    "zipHyp": "илья привет как у тебя сегодня дела не спеши я рядом получилось и даже без перезагрузки"
+  },
+  "take9.wav": {
+    "durationSec": 8.501791666666668,
+    "pcmSha256": "3595f50b7332c3452bb22782727faefbc6da44ab8ebcdffeb3362b0e8080717d",
+    "peak": 0.91998291015625,
+    "nearFullScaleSamples": 0,
+    "f0HzP10_50_90": [
+      200.18288085938664,
+      239.77309532288348,
+      285.861361633701
+    ],
+    "zipHyp": "илья привет как у тебя сегодня дела не спеши я рядом получилось и даже без перезагрузки"
+  }
+}

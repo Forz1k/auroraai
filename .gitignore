@@ -9,3 +9,7 @@
 *.dll
 *.pdb
 __pycache__/
+
+/.voice/
+/voice-models/
+.ruff_cache/

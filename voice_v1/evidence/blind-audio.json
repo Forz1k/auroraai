@@ -1,0 +1,62 @@
+{
+  "0fe615b737d247.wav": {
+    "durationSec": 8.542291666666667,
+    "pcmSha256": "0fe615b737d2479db7db942e788986302cfe99aa7a99691f7e7035b5cd2b64cd",
+    "peak": 0.48468017578125,
+    "nearFullScaleSamples": 0
+  },
+  "12ea97cd1f4753.wav": {
+    "durationSec": 8.018,
+    "pcmSha256": "12ea97cd1f4753dd502480e62652d87169c9e509193245556a128ab67971b936",
+    "peak": 0.4791259765625,
+    "nearFullScaleSamples": 0
+  },
+  "35c0477596bb8a.wav": {
+    "durationSec": 7.915,
+    "pcmSha256": "35c0477596bb8a0bb323a9c18bcd5872fdc4dd6de1da21805ab92d917610001f",
+    "peak": 0.47705078125,
+    "nearFullScaleSamples": 0
+  },
+  "4006e3f169e270.wav": {
+    "durationSec": 8.1775,
+    "pcmSha256": "4006e3f169e2703b4075e2dc30e450b775a8f3d8e5e675c80d1e5205599d60b6",
+    "peak": 0.477294921875,
+    "nearFullScaleSamples": 0
+  },
+  "47ca934eefac3f.wav": {
+    "durationSec": 7.7275,
+    "pcmSha256": "47ca934eefac3fb602c5ff30305da2ba396a693242dd2136d858148429294b44",
+    "peak": 0.4736328125,
+    "nearFullScaleSamples": 0
+  },
+  "8562ab2ed2c813.wav": {
+    "durationSec": 8.2275,
+    "pcmSha256": "8562ab2ed2c813752e8102c855c96ff47bd334038771a6eec54c62b0a54e9a98",
+    "peak": 0.4736328125,
+    "nearFullScaleSamples": 0
+  },
+  "9082a919ac6bd0.wav": {
+    "durationSec": 8.501791666666668,
+    "pcmSha256": "9082a919ac6bd0177a618b30a6c00e26e0b0d78a7362faa636edb3c962198c83",
+    "peak": 0.477294921875,
+    "nearFullScaleSamples": 0
+  },
+  "c1254f6385d173.wav": {
+    "durationSec": 9.3175,
+    "pcmSha256": "c1254f6385d173d04fabe036658ac2385d71bbe7b975554cf93921babca6e060",
+    "peak": 0.4791259765625,
+    "nearFullScaleSamples": 0
+  },
+  "c9f60e3d53b2ef.wav": {
+    "durationSec": 8.3265,
+    "pcmSha256": "c9f60e3d53b2efc692d22e956f62ca51ce8d3c57f9630b24d56922cb23c30809",
+    "peak": 0.4791259765625,
+    "nearFullScaleSamples": 0
+  },
+  "f1ea83f028dc4c.wav": {
+    "durationSec": 8.1775,
+    "pcmSha256": "f1ea83f028dc4c98d01e5177fb1ffbac9274f16b701eb8e39686669f0ff2d8fb",
+    "peak": 0.4791259765625,
+    "nearFullScaleSamples": 0
+  }
+}

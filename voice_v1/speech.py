@@ -1,0 +1,273 @@
+"""Russian speech preparation and provider-neutral phrase planning."""
+
+import re
+from dataclasses import dataclass
+from datetime import date
+
+from num2words import num2words
+from voice_a import LOOKUP, segments
+
+PRODUCTS = {
+    **LOOKUP,
+    "aurora": "Аврора",
+    "nexora": "Нексора",
+    "teachapp": "Тич Эп",
+    "minecraft": "Майнкрафт",
+    "discord": "Дискорд",
+    "nvidia": "Энвидиа",
+    "steam": "Стим",
+    "gtx": "джи ти икс",
+    "rtx": "эр ти икс",
+    "intel": "Интел",
+    "xeon": "Зион",
+    "ram": "оперативная память",
+    "мск": "московскому времени",
+    "ssd": "эс эс ди",
+    "stt": "эс ти ти",
+    "tts": "ти ти эс",
+}
+UNITS = {
+    k: v.split()
+    for k, v in {
+        "%": "процент процента процентов",
+        "₽": "рубль рубля рублей",
+        "$": "доллар доллара долларов",
+        "€": "евро евро евро",
+        "руб": "рубль рубля рублей",
+        "гб": "гигабайт гигабайта гигабайт",
+        "мб": "мегабайт мегабайта мегабайт",
+        "гц": "герц герца герц",
+        "кгц": "килогерц килогерца килогерц",
+        "ггц": "гигагерц гигагерца гигагерц",
+        "мс": "миллисекунда миллисекунды миллисекунд",
+        "км": "километр километра километров",
+        "кг": "килограмм килограмма килограммов",
+        "вт": "ватт ватта ватт",
+    }.items()
+}
+MONTHS = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
+
+
+def number(x, **kw):
+    return num2words(int(x), lang="ru", **kw)
+
+
+def calendar(m):
+    day, month, year = map(int, m.groups())
+    date(year, month, day)
+    return f"{number(day, to='ordinal', gender='n')} {MONTHS[month - 1]} {number(year, to='ordinal', case='g')} года"
+
+
+def quantity(m):
+    raw, decimal, unit = m.groups()
+    n = int(raw)
+    unit = (unit or "").lower()
+    fem = unit == "мс"
+    words = number(n, gender="f" if fem or decimal else "m")
+    form = (
+        2 if 11 <= abs(n) % 100 <= 14 else {1: 0, 2: 1, 3: 1, 4: 1}.get(abs(n) % 10, 2)
+    )
+    if decimal:
+        words += (" целая " if form == 0 else " целых ") + number(decimal, gender="f")
+        ending = ["десятых", "сотых", "тысячных"][len(decimal) - 1]
+        if decimal.endswith("1") and not decimal.endswith("11"):
+            ending = ending[:-2] + "ая"
+        words += " " + ending
+        form = 1
+    return words + (" " + UNITS[unit][form] if unit else "")
+
+
+def normalize(text, dictionary=None):
+    if (
+        not isinstance(text, str)
+        or len(text.encode()) > 8000
+        or re.search(r"[\x00-\x08\x0b-\x1f]", text.replace("\r", ""))
+    ):
+        raise ValueError("input")
+    # Reject control channels even across stream fragments. Never interpret text as SSML.
+    if re.search(
+        r"(?im)^\s*[/!]\w|<|>|\[\[|\]\]|\{\{|\}\}|\b(?:system|assistant|tool|function|command|developer)\s*:|\x60{3}|\[/?(?:INST|CMD|TOOL|SYSTEM)\b",
+        text,
+    ):
+        raise ValueError("control")
+    text = re.sub(
+        r"\x60[^\x60]*\x60|https?://\S+",
+        " ",
+        re.sub(r"!?\[([^\]]+)\]\([^)]*\)", r"\1", text),
+    )
+    text = re.sub(r"(?m)^\s*(?:[-+*#]+|\d+\.)\s+", "", text)
+    d = dict(PRODUCTS)
+    if dictionary:
+        if not isinstance(dictionary, dict) or len(dictionary) > 128:
+            raise ValueError("dictionary")
+        for key, value in dictionary.items():
+            if not re.fullmatch(r"[\w .-]{1,48}", key) or not re.fullmatch(
+                "[а-яА-ЯёЁ +\\-]{1,80}", value
+            ):
+                raise ValueError("dictionary")
+            d[key.casefold()] = value
+    text = re.sub(
+        r"(?<!\w)(?:"
+        + "|".join(map(re.escape, sorted(d, key=len, reverse=True)))
+        + r")(?!\w)",
+        lambda m: d[m[0].casefold()],
+        text,
+        flags=re.I,
+    )
+    if len(text) > 8000:
+        raise ValueError("expansion")
+    text = re.sub(
+        r"\b(ул|д|кв|стр)\.(?=\s|\d)",
+        lambda m: {"ул": "улица ", "д": "дом ", "кв": "квартира ", "стр": "строение "}[
+            m[1].lower()
+        ],
+        text,
+        flags=re.I,
+    )
+    text = re.sub(r"\b(\d{1,2})[./](\d{1,2})[./](\d{4})\b", calendar, text)
+    text = re.sub(
+        r"\b([01]?\d|2[0-3]):([0-5]\d)\b",
+        lambda m: (
+            number(m[1])
+            + " "
+            + (
+                "ровно"
+                if m[2] == "00"
+                else ("ноль " if m[2][0] == "0" else "") + number(m[2])
+            )
+        ),
+        text,
+    )
+    text = re.sub(r"([₽$€])(\d+)", r"\2\1", text)
+    text = re.sub(r"(?<=\d)[ \u00a0](?=\d{3}\b)", "", text)
+    text = re.sub(
+        r"\b(\d{1,12})(?:[.,](\d{1,3}))?(?:[ \t]*("
+        + "|".join(map(re.escape, UNITS))
+        + r")(?![а-яё]))?",
+        quantity,
+        text,
+        flags=re.I,
+    )
+    text = re.sub(r"[^а-яА-ЯёЁa-zA-Z+.,!?…:;—\s-]", " ", text)
+    text = re.sub(r"\s+([.,!?…:;])", r"\1", " ".join(text.split()))
+    if not re.search("[а-яёa-z]", text, re.I) or len(text.encode()) > 8000:
+        raise ValueError("no speech or too long")
+    return text
+
+
+# Activation and valence are continuous style cues, not native emotions.
+STATES = {
+    "нейтральное": (0, 0),
+    "дружелюбное": (0.2, 0.6),
+    "радостное": (0.7, 0.9),
+    "весёлое": (0.9, 0.65),
+    "заинтересованное": (0.45, 0.3),
+    "удивлённое": (0.85, 0.1),
+    "задумчивое": (-0.45, 0),
+    "серьёзное": (-0.12, -0.35),
+    "сочувствующее": (-0.48, 0.35),
+    "обеспокоенное": (0.35, -0.65),
+    "грустное": (-0.65, -0.7),
+    "уставшее": (-0.85, -0.35),
+    "ироничное": (0.12, -0.2),
+    "недовольное": (0.23, -0.8),
+    "воодушевлённое": (0.62, 0.85),
+    "спокойное": (-0.6, 0.25),
+}
+SCENES = {
+    "danger": (0.95, -0.8),
+    "damage": (0.6, -0.65),
+    "success": (0.7, 0.85),
+    "resource": (0.25, 0.55),
+    "building": (-0.15, 0.3),
+    "chat": (0, 0),
+}
+
+
+@dataclass(frozen=True)
+class Profile:
+    pace: int = 104
+    gap: int = 90
+    contour: float = 0
+    focus: float = 0
+    emotion: str = "нейтральное"
+    intensity: float = 0.65
+    adaptive: bool = True
+
+    def __post_init__(self):
+        if not (
+            type(self.pace) == int
+            and 85 <= self.pace <= 115
+            and type(self.gap) == int
+            and 0 <= self.gap <= 450
+            and self.emotion in STATES
+            and type(self.adaptive) == bool
+            and all(
+                type(v) in (float, int) and 0 <= v <= 1
+                for v in (self.intensity, self.contour, self.focus)
+            )
+        ):
+            raise ValueError("profile")
+
+
+@dataclass(frozen=True)
+class Phrase:
+    text: str
+    pace: int
+    gap_ms: int
+    contour: float
+    focus: float
+    activation: float
+    valence: float
+
+
+class Mood:
+    def __init__(self):
+        self.a = self.v = 0.0
+
+    def plan(self, text, p, scene="chat"):
+        a, v = STATES[p.emotion]
+        da, dv = SCENES[scene]
+        for s in segments(text):
+            warning = bool(re.search(r"\b(опасно|осторожно|берегись|стоп)\b", s, re.I))
+            support = bool(re.search("я рядом|не спеши|не переживай", s, re.I))
+            self.a = 0.5 * self.a + 0.5 * max(
+                -1,
+                min(
+                    1,
+                    p.intensity
+                    * (a + da + (0.65 if warning else -0.5 if support else 0)),
+                ),
+            )
+            self.v = 0.5 * self.v + 0.5 * max(
+                -1, min(1, p.intensity * (v + dv + (0.45 if support else 0)))
+            )
+            technical = bool(
+                re.search("герц|памят|верси|процессор|байт|процент", s, re.I)
+            )
+            shift = (
+                round(self.a * 7 - 4 * technical - 2 * s.endswith("?") + 2 * warning)
+                if p.adaptive
+                else 0
+            )
+            gap = (
+                p.gap
+                * (
+                    1
+                    - 0.32 * self.a
+                    + 0.18 * s.endswith("?")
+                    + 0.5 * s.endswith("…")
+                    - 0.25 * warning
+                )
+                if p.adaptive
+                else p.gap
+            )
+            yield Phrase(
+                s,
+                max(85, min(115, p.pace + shift)),
+                round(gap),
+                min(1, p.contour * (1 + 0.35 * self.v)),
+                p.focus,
+                self.a,
+                self.v,
+            )

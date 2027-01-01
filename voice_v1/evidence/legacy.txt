@@ -1,0 +1,25 @@
+test_cache (test_voice_a.VoiceAContracts.test_cache) ... ok
+test_escaped_ssml (test_voice_a.VoiceAContracts.test_escaped_ssml) ... ok
+test_long_bounds (test_voice_a.VoiceAContracts.test_long_bounds) ... ok
+test_no_model_substitution (test_voice_a.VoiceAContracts.test_no_model_substitution) ... ok
+test_output_must_be_new (test_voice_a.VoiceAContracts.test_output_must_be_new) ... ok
+test_quiet_boundaries (test_voice_a.VoiceAContracts.test_quiet_boundaries) ... ok
+test_quotes_initials_decimals (test_voice_a.VoiceAContracts.test_quotes_initials_decimals) ... ok
+test_selected_model_pronunciation (test_voice_a.VoiceAContracts.test_selected_model_pronunciation) ... ok
+test_styles_and_limits (test_voice_a.VoiceAContracts.test_styles_and_limits) ... ok
+test_bad_request (test_voice_prosody_worker.Protocol.test_bad_request) ... ok
+test_bootstrap_process_with_mock_engine (test_voice_prosody_worker.Protocol.test_bootstrap_process_with_mock_engine) ... ok
+test_canonical_pcm (test_voice_prosody_worker.Protocol.test_canonical_pcm) ... ok
+test_exact_alignment_must_not_cross_unknown_words (test_voice_prosody_worker.Protocol.test_exact_alignment_must_not_cross_unknown_words) ... ok
+test_existing_recording_real_asr_psola_mock_synth (test_voice_prosody_worker.Protocol.test_existing_recording_real_asr_psola_mock_synth) ... skipped 'requires existing authorized V2 waveform and local ASR'
+test_protocol_eof (test_voice_prosody_worker.Protocol.test_protocol_eof) ... ok
+test_rate_only_cap_honest (test_voice_prosody_worker.Protocol.test_rate_only_cap_honest) ... ok
+test_send_validate_bounds (test_voice_prosody_worker.Protocol.test_send_validate_bounds) ... ok
+test_serial_protocol_mock_provider_replay (test_voice_prosody_worker.Protocol.test_serial_protocol_mock_provider_replay) ... ok
+test_text_on_private_pipe_not_markup (test_voice_prosody_worker.Protocol.test_text_on_private_pipe_not_markup) ... ok
+test_unaligned_never_claims_local (test_voice_prosody_worker.Protocol.test_unaligned_never_claims_local) ... ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 2.788s
+
+OK (skipped=1)

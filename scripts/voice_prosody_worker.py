@@ -136,7 +136,7 @@ class Recognizer:
         if getattr(self,'model',None):self.lib.vosk_model_free(self.model);self.model=None
         if self.dll_dir:self.dll_dir.close();self.dll_dir=None
 
-def postprocess(pcm,plan,spans):
+def postprocess(pcm,plan,spans,*,contour_gain=1.0):
     """Same continuous PSOLA strategy as the approved Auto Prosody audition."""
     import numpy as np, parselmouth as pm
     from scipy.ndimage import gaussian_filter1d
@@ -157,7 +157,7 @@ def postprocess(pcm,plan,spans):
     if n<4:raise ValueError('unreliable pitch')
     t=np.array([call(pt,'Get time from index',i+1) for i in range(n)])
     f=np.array([call(pt,'Get value at index',i+1) for i in range(n)])
-    center=np.median(f);st=12*np.log2(f/center);ext=2.2*np.tanh(st/5.0)
+    center=np.median(f);st=12*np.log2(f/center);ext=2.2*np.tanh(st/5.0)*contour_gain
     for start,stop,a in spans:
       gain=a['relative_pitch_cents']/100;ix=np.flatnonzero((t>=start)&(t<=stop))
       if not len(ix) or gain==0:continue

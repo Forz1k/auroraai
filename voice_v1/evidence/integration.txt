@@ -1,0 +1,11 @@
+<torch_package_0>.tts_package/multi_acc_v3_package.py:335: SyntaxWarning: invalid escape sequence '\^'
+  text = re.sub(r'[^{}]'.format(self.symbols[3:] + '\^'), '', text)
+game dual sink [106800, 106800]
+browser export samples 149520
+mobile width 390
+errors []
+wake standalone vosk аврора привет True
+wake standalone giga аврора привет True
+wake standalone zip аврора привет True
+VAD auto interruption, heard: привет
+40 controls after PCM, client cancel to stop event ms p50/95/99 [ 2.9161625  11.25019815 27.55202536]

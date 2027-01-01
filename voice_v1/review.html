@@ -1,0 +1,45 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Aurora • Слепое сравнение</title>
+<style>
+*{box-sizing:border-box}body{background:radial-gradient(ellipse at 70% 10%,#212749,#0a0c15 60%);color:#e8eaff;font:16px/1.6 system-ui;margin:0;min-height:100vh}main{max-width:820px;margin:auto;padding:7vh 6vw}header{display:flex;justify-content:space-between;font-size:13px;letter-spacing:2px;color:#99eedf}section{background:#161b2dbb;padding:5%;border-radius:24px;border:1px solid #303753}h1{font-size:clamp(28px,5vw,44px);font-weight:500;line-height:1.15;letter-spacing:-.04em}p{color:#b6bdd7}button{color:white;background:#2c3453;padding:13px;border:1px solid #424e72;font:inherit;border-radius:12px;cursor:pointer}button:disabled{opacity:.42;cursor:default}button:hover:enabled{border-color:#9ef8e2}.row{display:flex;gap:12px;margin:14px 0}.row button{flex:1}.play button{font-size:24px;padding:27px 0;background:linear-gradient(125deg,#2c4260,#2b3052)}.play button.on{background:#aaf3e3;color:#0b1c2a}progress{width:100%;accent-color:#aaf3e3}textarea{width:100%;background:#101622;color:white;border:1px solid #303753;border-radius:10px;font:inherit;padding:12px}table{width:100%;text-align:left;font-size:14px;border-collapse:collapse}td,th{padding:10px;border-bottom:1px solid #343952}small{color:#9aa3c1}#done{overflow:auto}
+</style>
+<main><header><b>AURORA &nbsp; / &nbsp; СЛУХОВАЯ ПРОБА</b><span id="counter"></span></header>
+<h1>С кем приятнее говорить?</h1>
+<section id="trial"><progress max="6" value="0"></progress>
+<p>Послушай обе версии до конца. Обрати внимание на голос, паузы и то, как звучит вопрос. Если разницы для тебя нет, так и отметь.</p>
+<div class="row play"><button id="a">▶ &nbsp; A</button><button id="b">▶ &nbsp; B</button></div>
+<progress id="time" max="1" value="0"></progress><p id="status">Можно начинать с любой дорожки</p>
+<textarea placeholder="Что звучит живо? Что мешает?" rows="2"></textarea>
+<div class="row" id="vote"><button>Выбираю A</button><button>Одинаково</button><button>Выбираю B</button></div>
+<small>Порядок случайный. Параметры откроются после шести решений. Перезагрузка сбрасывает оценки.</small></section>
+<section hidden id="done"><h2>Твой выбор</h2><table><thead><tr><th>Серия</th><th>A</th><th>B</th><th>Выбор</th></tr></thead><tbody></tbody></table>
+<p>Темп в процентах, пауза в миллисекундах. Результат относится к этой записи. Точный эталон B4 отсутствует.</p>
+<button id="export">Скачать оценки и параметры</button> <button onclick="location.reload()">Заново</button></section>
+<p><small>Частная некоммерческая оценка. Все дорожки на этом устройстве. Громкость начни с комфортного минимума.</small></p></main>
+<script>
+const data=__DATA__, $=s=>document.querySelector(s), audio=new Audio(),votes=[],buttons=Array.from(document.querySelectorAll('#vote button')), tracks=[$('#a'),$('#b')]
+let pair,heard,current
+function next(){
+ pair=data.rounds[votes.length].slice(1)
+ if(crypto.getRandomValues(new Uint8Array(1))[0]&1)pair.reverse()
+ heard=new Set();buttons.forEach(b=>b.disabled=true);$('textarea').value='';$('#time').value=0
+ $('#counter').textContent=(votes.length+1)+' / 6';$('progress').value=votes.length
+ $('#status').textContent='Можно начинать с любой дорожки'
+}
+tracks.forEach((b,i)=>b.onclick=()=>{
+ if(!audio.paused&&current===i){audio.pause();b.classList.remove('on');return}
+ current=i;audio.src=data.takes[pair[i]].file;audio.play().catch(()=>$('#status').textContent='Распакуй папку вместе с WAV')
+ tracks.forEach((x,j)=>x.classList.toggle('on',i===j))
+ $('#status').textContent='Слушаем '+('AB'[i])
+})
+audio.ontimeupdate=()=>$('#time').value=audio.currentTime/audio.duration||0
+audio.onended=()=>{heard.add(current);tracks[current].classList.remove('on');$('#status').textContent=heard.size===2?'Обе версии прослушаны':'Теперь послушай вторую версию';buttons.forEach(b=>b.disabled=heard.size!==2)}
+buttons.forEach((b,i)=>b.onclick=()=>{
+ audio.pause();tracks.forEach(t=>t.classList.remove('on'))
+ votes.push({series:data.rounds[votes.length][0],A:data.takes[pair[0]],B:data.takes[pair[1]],vote:['A','=','B'][i],comment:$('textarea').value})
+ if(votes.length<6)return next()
+ $('#counter').textContent='6 / 6';$('#trial').hidden=true;$('#done').hidden=false
+ for(const x of votes){const row=$('tbody').insertRow();for(let value of [x.series,...[x.A,x.B].map(t=>t.name+' · '+t.profile.pace+'% / '+t.profile.gap+' мс'),x.vote])row.insertCell().textContent=value}
+})
+$('#export').onclick=()=>{const a=document.createElement('a');a.download='Aurora-review.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(votes,null,2)]));a.click()}
+next()
+</script></html>

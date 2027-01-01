@@ -1,0 +1,32 @@
+{
+  "giga": {
+    "negativeSec": 157.98,
+    "falseActivations": 0,
+    "segments": 17,
+    "decodeSecP50_95_99": [
+      2.6663241569999627,
+      4.669682991200056,
+      4.968214684640002
+    ]
+  },
+  "zip": {
+    "negativeSec": 157.98,
+    "falseActivations": 0,
+    "segments": 17,
+    "decodeSecP50_95_99": [
+      0.4467647459999853,
+      0.8759829724000155,
+      0.9137277768800414
+    ]
+  },
+  "vosk": {
+    "negativeSec": 157.98,
+    "falseActivations": 0,
+    "segments": 17,
+    "decodeSecP50_95_99": [
+      1.842077699000015,
+      3.183479642399993,
+      3.3698689300800604
+    ]
+  }
+}

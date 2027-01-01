@@ -1,0 +1,1 @@
+PASS 6 pairs, 12 accelerated plays, hidden until 6 decisions, table and JSON. Automated test only.
