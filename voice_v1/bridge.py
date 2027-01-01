@@ -2,7 +2,7 @@
 
 import math
 import numpy as np
-from .mirror import Mirror
+from .mirror import Mirror, PlaybackMirror
 
 
 def stereo(pcm, position):
@@ -19,6 +19,8 @@ def stereo(pcm, position):
 class Bridge:
     def __init__(self, client):
         self.client = client
+        self.face = PlaybackMirror()
+        self.terminal = None
         self.listening = False
         self.paused = False
         self.active = {}
@@ -35,7 +37,7 @@ class Bridge:
         )
 
     async def game_mode(self, enabled):
-        await self.client.route("fast" if enabled else "balanced")
+        await self.client.command("gaming", enabled=enabled)
 
     async def set_listening(self, on, provider="giga", consent=False):
         if on:
@@ -58,6 +60,7 @@ class Bridge:
         self.generation = e["generation"]
         k = e["event"]
         if k == "stop":
+            self.terminal = self.face.stop(self.generation)
             self.active.clear()
             self.paused = False
         elif k == "listening":
@@ -78,10 +81,10 @@ class Bridge:
         elif k == "spoken":
             self.active.pop(e["id"], None)
 
-    def mirror(self, ident, pcm):
+    def mirror(self, ident, pcm, alignment=None, phone_map=None):
         if ident not in self.active:
             raise ValueError("inactive")
-        return Mirror(pcm, self.generation)
+        return Mirror(pcm, self.generation, alignment, phone_map)
 
     @property
     def caption(self):

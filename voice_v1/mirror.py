@@ -71,3 +71,52 @@ class Mirror:
             jaw=self.level,
             emotion=emotion,
         )
+
+
+class PlaybackMirror:
+    """Track phrase transitions in an external device sample clock, preserving wire order."""
+
+    def __init__(self):
+        self.current = None
+        self.epoch = -1
+        self.seq = 0
+        self.timeline = 0
+
+    def begin(self, event, pcm, alignment=None, phone_map=None):
+        if self.current is not None or event["generation"] < self.epoch:
+            raise ValueError("finish the previous phrase and discard stale audio")
+        if event.get("samples") not in (None, len(pcm) // 2):
+            raise ValueError("length")
+        mirror = Mirror(pcm, self.timeline + 1, alignment, phone_map)
+        self.timeline += 1
+        self.current = mirror
+        self.epoch = event["generation"]
+        self.ident = event["id"]
+        a = event["plan"]
+        self.emotion = a.get("activation"), a.get("valence")
+        self.provider = event.get("provider")
+        return self.tick(0, 0)
+
+    def tick(self, device_samples, kind=1):
+        m = self.current
+        if not m or kind not in range(8):
+            raise ValueError("inactive")
+        m.seq = self.seq
+        e = m.frame(device_samples, kind, self.emotion)
+        self.seq = m.seq
+        e.update(
+            id=self.ident,
+            generation=self.epoch,
+            provider=self.provider,
+            alignment="supplied" if m.rows else "pcm",
+        )
+        if m.ended:
+            self.current = None
+        return e
+
+    def stop(self, new_epoch):
+        if new_epoch < self.epoch:
+            return None
+        e = self.tick(self.current.last, 7) if self.current else None
+        self.epoch = new_epoch
+        return e

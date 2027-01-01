@@ -34,6 +34,7 @@ class Request:
     quality: str
     deadline: float
     submitted: float
+    answer: bool = False
 
     @classmethod
     def make(
@@ -146,12 +147,12 @@ def capabilities(host):
             sha=obj.sha,
             nativeStream=False,
             delivery="phrase",
-            rateControl=key == "baya",
+            rateControl=key != "serena",
             psola=key == "baya",
             wordFocus=bool(obj.align),
-            emotion="prosody-based" if key == "baya" else "none",
+            emotion="prosody-based" if key != "serena" else "none",
             styleInstructions=False,
-            modes=list(QUALITY) if key == "baya" else ["natural", "offline"],
+            modes=list(QUALITY) if key != "serena" else ["natural", "offline"],
         )
         for key, obj in providers.items()
     }

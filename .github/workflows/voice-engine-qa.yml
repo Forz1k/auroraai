@@ -1,4 +1,4 @@
-name: Aurora Voice V1.1 Windows
+name: Aurora Voice V1.2 Windows
 on:
   push:
     branches: [work/aurora-voice-v11]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  contracts:
+  portable:
     runs-on: windows-2025
     timeout-minutes: 35
     env:
@@ -23,14 +23,22 @@ jobs:
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong checkout' }
           Get-Service Audiosrv -ErrorAction SilentlyContinue
           Get-CimInstance Win32_SoundDevice | Select-Object Name,Status
-      - name: Local Python and dependencies
-        run: ./Install-Voice.ps1 -RuntimeOnly
-      - run: .\.voice11\tools\python.exe -m unittest voice_v1.test_engine voice_v1.test_v11 -v
-      - run: .\.voice11\tools\python.exe -m unittest discover -s scripts -p "test_voice*.py" -v
-      - name: Private non-commercial evaluation, checksum-pinned models
-        run: .\.voice11\tools\python.exe -m voice_v1.setup_models --models voice-models --private-evaluation
-      - name: Headless synthetic local SDK, reconnect and restart
+      - name: Build Windows archive and extract to a clean path
         run: |
-          .\.voice11\tools\python.exe -m voice_v1.runtime_check voice-models
+          python -m voice_v1.portable portable.zip
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\.voice11\tools\python.exe -m voice_v1.runtime_check voice-models
+          Expand-Archive portable.zip -DestinationPath "$env:RUNNER_TEMP\Aurora QA"
+      - name: Portable first run, private non-commercial models and local chat
+        run: |
+          Set-Location "$env:RUNNER_TEMP\Aurora QA"
+          .\Aurora.cmd --ci-private-evaluation
+      - name: Contracts and previous voice tests
+        run: |
+          $py="$env:RUNNER_TEMP\Aurora QA\runtime\python.exe"
+          & $py -m unittest discover -s voice_v1 -t . -p 'test_*.py' -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $py -m unittest discover -s scripts -p 'test_voice*.py' -v
+      - name: Restart from extracted archive, no downloads
+        run: |
+          Set-Location "$env:RUNNER_TEMP\Aurora QA"
+          .\runtime\python.exe -m voice_v1.desktop --ci-restart

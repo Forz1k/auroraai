@@ -2,6 +2,10 @@
 
 import asyncio
 import base64
+from contextlib import aclosing
+from .conversation import Conversation, ServiceError, AZURE_VOICE
+from .echo import Reference
+from .gaming import Gaming
 import time
 from dataclasses import asdict, replace
 from datetime import datetime
@@ -40,6 +44,10 @@ def local_reply(text):
 class Session:
     def __init__(self, host, send):
         self.host, self.send = host, send
+        self.conversation = Conversation()
+        self.gaming = Gaming()
+        self.echo = Reference()
+        self.partial = None
         self.profile, self.mood = Profile(), Mood()
         self.dictionary = {}
         self.gen = self.serial = self.played = 0
@@ -76,6 +84,7 @@ class Session:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         self.pending.clear()
+        self.echo.finish()
         await self.emit(
             "stop",
             reason=why,
@@ -99,7 +108,7 @@ class Session:
                 self._kick()
             await self.emit("cancelledGroup", gameSession=game, group=group)
 
-    async def enqueue(self, text, scene="chat", **options):
+    async def enqueue(self, text, scene="chat", *, answer=False, **options):
         if scene not in SCENES:
             raise ValueError("context")
         req = Request.make(
@@ -110,8 +119,16 @@ class Session:
             self.quality,
             **options,
         )
+        if answer:
+            req = replace(req, answer=True)
+            if self.conversation.mode == "premium":
+                req = replace(req, provider="azure", quality="premium")
         async with self.playback_lock:
             if self.closed:
+                return
+            reason = self.gaming.admit(req)
+            if reason:
+                await self.emit("dropped", reason=reason, **req.meta())
                 return
             if len(self.q) >= 8:
                 if req.priority != "high" or self.q[-1].priority == "high":
@@ -145,7 +162,13 @@ class Session:
             self.ready.set()
             self.current = None
             self.active = None
-            await self.emit("stop", reason=type(exc).__name__)
+            self.echo.finish()
+            reason = (
+                "budget"
+                if isinstance(exc, ServiceError) and str(exc) == "budget"
+                else type(exc).__name__
+            )
+            await self.emit("stop", reason=reason)
         finally:
             if self.active is asyncio.current_task():
                 self.active = None
@@ -156,72 +179,149 @@ class Session:
             raise Expired()
         await self.emit("synthesis", **req.meta())
         first = True
-        phrases = (
-            conversational(self.mood, req.text, req.profile, req.scene)
-            if req.quality == "natural" and req.provider == "baya"
-            else self.mood.plan(req.text, req.profile, req.scene)
-        )
-        for phrase in phrases:
-            while len(self.pending) >= 2:
-                self.ack.clear()
-                await asyncio.wait_for(self.ack.wait(), 120)
-            timeout = 300 if req.provider == "serena" else 60
-            # TTL is a deadline to START playback. Never cut a warning mid-word.
-            # Windows may fire the asyncio timer up to one clock tick early.
-            # Classify the timer we armed, not a second wall-clock reading.
-            remaining = req.remaining()
-            ttl_limited = first and remaining <= timeout
-            timer = asyncio.timeout(remaining if ttl_limited else timeout)
-            try:
-                async with timer:
-                    await self.ready.wait()
-                    if hasattr(self.host, "render_request"):
-                        pcm, info = await self.host.render_request(phrase, req)
-                    else:
-                        pcm, info = await self.host.render(phrase)
-                    await self.ready.wait()
-            except TimeoutError:
-                if ttl_limited and timer.expired():
-                    raise Expired()
-                raise
-            if first and req.remaining() <= 0:
-                raise Expired()
-            self.serial += 1
-            self.pending[self.serial] = (len(pcm) // 2, phrase.text)
-            plan = asdict(phrase)
-            if req.provider == "serena":
-                plan = {"text": phrase.text, "gap_ms": phrase.gap_ms}
-            elif info.get("actualPace"):
-                plan["pace"] = info["actualPace"]
-            await self.emit(
-                "phrase",
-                id=self.serial,
-                plan=plan,
-                samples=len(pcm) // 2,
-                readyMs=round((time.monotonic() - started) * 1000),
-                **req.meta(),
-                **info,
-            )
-            if first and req.remaining() <= 0:
-                self.pending.pop(self.serial, None)
-                raise Expired()
-            raw = memoryview(pcm)
-            for i in range(0, len(pcm), 9600):
-                await asyncio.wait_for(self.ready.wait(), 120)
-                if first and req.remaining() <= 0:
-                    self.pending.pop(self.serial, None)
-                    raise Expired()
+        async with aclosing(self.phrases(req)) as source:
+            async for phrase in source:
+                while len(self.pending) >= 2:
+                    self.ack.clear()
+                    await asyncio.wait_for(self.ack.wait(), 120)
+                if req.provider == "azure":
+                    await self.cloud_phrase(req, phrase, started)
+                else:
+                    await self.local_phrase(req, phrase, started, first)
                 first = False
-                await self.emit(
-                    "pcm",
-                    id=self.serial,
-                    data=base64.b64encode(raw[i : i + 9600]).decode(),
-                )
-            await self.emit("boundary", id=self.serial)
         while self.pending:
             self.ack.clear()
             await asyncio.wait_for(self.ack.wait(), 120)
         await self.emit("end", played=self.played, **req.meta())
+
+    async def phrases(self, req):
+        def plan(text):
+            if req.quality == "natural" and req.provider in ("baya", "tiny"):
+                return conversational(self.mood, text, req.profile, req.scene)
+            return self.mood.plan(text, req.profile, req.scene)
+
+        if req.answer and self.conversation.mode != "rules":
+            async with aclosing(
+                self.conversation.response(
+                    req.text, getattr(self.host, "chat", None), self.emit
+                )
+            ) as parts:
+                async for part in parts:
+                    for p in plan(part):
+                        yield p
+        else:
+            for p in plan(local_reply(req.text) if req.answer else req.text):
+                yield p
+
+    async def cloud_phrase(self, req, p, started):
+        async with aclosing(self.conversation.azure(p.text, self.emit)) as stream:
+            block = await anext(stream)
+            await self.ready.wait()
+            self.serial += 1
+            ident = self.serial
+            self.pending[ident] = (0, p.text)
+            await self.emit(
+                "phrase",
+                id=ident,
+                plan=dict(text=p.text, gap_ms=p.gap_ms),
+                samples=None,
+                mode="azure_pcm",
+                identity=AZURE_VOICE,
+                focus=[],
+                words=[],
+                readyMs=round((time.monotonic() - started) * 1000),
+                **req.meta(),
+            )
+            count = 0
+            while True:
+                following = await anext(stream, None)
+                await asyncio.wait_for(self.ready.wait(), 120)
+                count += len(block) // 2
+                if following is None:
+                    self.pending[ident] = (count, p.text)
+                if self.listener:
+                    self.echo.feed(block)
+                await self.emit(
+                    "pcm",
+                    id=ident,
+                    data=base64.b64encode(block).decode(),
+                    final=following is None,
+                )
+                if following is None:
+                    break
+                block = following
+            await self.emit("boundary", id=ident, samples=count)
+
+    async def local_phrase(self, req, phrase, started, first):
+        timeout = 300 if req.provider == "serena" else 60
+        # TTL is a deadline to START playback. Never cut a warning mid-word.
+        # Windows may fire the asyncio timer up to one clock tick early.
+        # Classify the timer we armed, not a second wall-clock reading.
+        remaining = req.remaining()
+        ttl_limited = first and remaining <= timeout
+        timer = asyncio.timeout(remaining if ttl_limited else timeout)
+        try:
+            async with timer:
+                await self.ready.wait()
+                if hasattr(self.host, "render_request"):
+                    pcm, info = await self.host.render_request(phrase, req)
+                else:
+                    pcm, info = await self.host.render(phrase)
+                await self.ready.wait()
+        except TimeoutError:
+            if ttl_limited and timer.expired():
+                raise Expired()
+            raise
+        if first and req.remaining() <= 0:
+            raise Expired()
+        self.serial += 1
+        self.pending[self.serial] = (len(pcm) // 2, phrase.text)
+        plan = asdict(phrase)
+        if req.provider == "serena":
+            plan = {"text": phrase.text, "gap_ms": phrase.gap_ms}
+        elif info.get("actualPace"):
+            plan["pace"] = info["actualPace"]
+        await self.emit(
+            "phrase",
+            id=self.serial,
+            plan=plan,
+            samples=len(pcm) // 2,
+            readyMs=round((time.monotonic() - started) * 1000),
+            **req.meta(),
+            **info,
+        )
+        if first and req.remaining() <= 0:
+            self.pending.pop(self.serial, None)
+            raise Expired()
+        if self.listener:
+            self.echo.feed(pcm)
+        raw = memoryview(pcm)
+        for i in range(0, len(pcm), 9600):
+            await asyncio.wait_for(self.ready.wait(), 120)
+            if first and req.remaining() <= 0:
+                self.pending.pop(self.serial, None)
+                raise Expired()
+            first = False
+            await self.emit(
+                "pcm",
+                id=self.serial,
+                data=base64.b64encode(raw[i : i + 9600]).decode(),
+            )
+        await self.emit("boundary", id=self.serial)
+
+    async def preview(self, provider, pcm, mode):
+        try:
+            text = await asyncio.wait_for(self.host.decode(provider, pcm), 8)
+            if text and (mode != "wake" or wake(text)):
+                await self.emit("partial", text=text)
+        except Exception:
+            pass  # A missed speculative prefix must not suppress the final.
+
+    async def stop_preview(self):
+        if self.partial:
+            self.partial.cancel()
+            await asyncio.gather(self.partial, return_exceptions=True)
+            self.partial = None
 
     async def unlisten(self):
         task, self.listener = self.listener, None
@@ -242,6 +342,8 @@ class Session:
                 else:
                     if self.pending and not duplex and mode != "ptt":
                         data = bytes(len(data))
+                    elif duplex and mode != "ptt":
+                        data = self.echo.guard(data, bool(self.pending))
                     events = gate.feed(data)
                     if events or frames.qsize() % 5 == 0:
                         await self.emit(
@@ -258,17 +360,20 @@ class Session:
                             await self.cancel("interrupt")
                         await self.emit("speechStart")
                     elif pcm:
-                        if kind == "partial" and (
-                            frames.qsize() > 4 or len(pcm) > 160000
-                        ):
+                        if kind == "partial":
+                            if (
+                                frames.qsize() <= 4
+                                and len(pcm) <= 160000
+                                and (not self.partial or self.partial.done())
+                            ):
+                                self.partial = asyncio.create_task(
+                                    self.preview(name, pcm, mode)
+                                )
                             continue
+                        await self.stop_preview()
                         start = time.monotonic()
                         text = await asyncio.wait_for(self.host.decode(name, pcm), 20)
                         match = wake(text)
-                        if kind == "partial":
-                            if mode != "wake" or match:
-                                await self.emit("partial", text=text)
-                            continue
                         await self.emit(
                             "speechEnd",
                             decodeMs=round((time.monotonic() - start) * 1000),
@@ -282,19 +387,51 @@ class Session:
                             await self.emit("wake")
                         await self.emit("final", text=text)
                         if dialog:
-                            await self.enqueue(local_reply(text) if text else "Слушаю.")
+                            if text:
+                                await self.enqueue(text, answer=True, source="dialogue")
+                            else:
+                                await self.enqueue("Слушаю.")
                 if data is None:
                     break
         except Exception as exc:
             await self.emit("error", code="ASR_" + type(exc).__name__)
         finally:
+            await self.stop_preview()
+            self.echo.clear()
             if self.listener is asyncio.current_task():
                 self.listener = self.frames = None
                 await self.emit("listening", on=False)
 
     async def dispatch(self, m):
         op = m["op"]
-        if op == "speak":
+        if op == "conversation":
+            if self.active or self.listener or self.q:
+                raise ValueError("busy")
+            if self.quality == "offline" and m["mode"] in ("balanced", "premium"):
+                raise ValueError("offline")
+            self.conversation.setup(m, getattr(self.host, "chat", None))
+            await self.emit(
+                "conversation",
+                mode=self.conversation.mode,
+                usedMicros=self.conversation.used,
+            )
+        elif op == "ask":
+            await self.enqueue(m["text"], answer=True, source="dialogue")
+        elif op == "forget":
+            await self.cancel("forget")
+            self.conversation.history.clear()
+        elif op == "gaming":
+            if type(m["enabled"]) != bool or self.provider != "baya":
+                raise ValueError("gaming")
+            self.gaming.enabled = m["enabled"]
+            self.quality = "fast" if m["enabled"] else "balanced"
+            await self.emit(
+                "route",
+                provider=self.provider,
+                quality=self.quality,
+                gaming=m["enabled"],
+            )
+        elif op == "speak":
             await self.enqueue(
                 m["text"],
                 m.get("context", "chat"),
@@ -323,6 +460,10 @@ class Session:
             if provider != self.provider and m.get("confirmVoice") is not True:
                 await self.emit("error", code="identity_confirmation_required")
                 return
+            if quality == "offline" and self.conversation.key:
+                await self.emit("error", code="disable_cloud_first")
+                return
+            self.gaming.enabled = False
             self.provider, self.quality = provider, quality
             await self.emit(
                 "route",
@@ -345,6 +486,10 @@ class Session:
             if not self.pending or next(iter(self.pending)) != m["id"]:
                 raise ValueError("order")
             count, text = self.pending.pop(m["id"])
+            if self.current and self.current.answer:
+                self.conversation.history.append(dict(role="assistant", content=text))
+            if not self.pending:
+                self.echo.finish()
             self.played += count
             self.last = m["id"]
             self.ack.set()
@@ -405,7 +550,9 @@ class Session:
                 rate=48000,
                 nativeEmotions=False,
                 phonemes=False,
-                cloud=False,
+                cloud=bool(self.conversation.key),
+                localChat=bool(getattr(self.host, "chat", None)),
+                conversation=self.conversation.mode,
             )
         elif op in ("state", "health"):
             await self.emit(
@@ -413,6 +560,8 @@ class Session:
                 active=bool(self.active),
                 paused=not self.ready.is_set(),
                 queued=len(self.q),
+                gaming=self.gaming.enabled,
+                conversation=self.conversation.mode,
                 provider=self.provider,
                 quality=self.quality,
                 listening=bool(self.listener),
@@ -424,5 +573,6 @@ class Session:
 
     async def close(self):
         self.closed = True
+        self.conversation.setup(dict(mode="rules"), None)
         await self.unlisten()
         await self.cancel("disconnect")

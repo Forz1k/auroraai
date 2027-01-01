@@ -20,10 +20,15 @@ from .speech import Mood, Profile
 
 
 class Host:
-    def __init__(self, root, threads, serena=None, warm=False):
+    def __init__(self, root, threads, serena=None, warm=False, tiny=False):
         self.root = root
+        self.chat = None
         self.tts = Baya(root, threads)
         self.voices = {"baya": self.tts}
+        if tiny:
+            from .tiny import Tiny
+
+            self.voices["tiny"] = Tiny(root)
         if serena:
             from .serena import Serena
 
@@ -105,6 +110,8 @@ class Host:
         )
 
     def close(self):
+        if self.chat:
+            self.chat.close()
         for pool in (self.ttspool, self.asrpool, self.slowpool):
             pool.shutdown(cancel_futures=True)
 
@@ -204,6 +211,11 @@ def main():
         choices=["float32", "bf16"],
         help="Load optional local CustomVoice alongside Baya",
     )
+    parser.add_argument("--self-check", action="store_true")
+    parser.add_argument("--tiny", action="store_true")
+    parser.add_argument(
+        "--local-chat", type=Path, help="trusted local llama-server path"
+    )
     parser.add_argument("--warm-cues", action="store_true")
     parser.add_argument("--open", action="store_true")
     args = parser.parse_args()
@@ -211,7 +223,11 @@ def main():
         parser.error(
             "Use --open or an interactive terminal. Do not log the pairing link."
         )
-    host = Host(args.models, args.threads, args.serena, args.warm_cues)
+    host = Host(args.models, args.threads, args.serena, args.warm_cues, args.tiny)
+    if args.local_chat:
+        from .chat_host import ChatHost
+
+        host.chat = ChatHost(args.models, args.local_chat)
     key = secrets.token_urlsafe(32)
     app = application(host, key, args.port)
     url = f"http://127.0.0.1:{args.port}/#" + key
@@ -221,6 +237,11 @@ def main():
         await runner.setup()
         try:
             await web.TCPSite(runner, "127.0.0.1", args.port).start()
+            if args.self_check:
+                from .self_check import run
+
+                await asyncio.wait_for(run(url), 120)
+                return
             if args.open:
                 webbrowser.open(url)
             else:

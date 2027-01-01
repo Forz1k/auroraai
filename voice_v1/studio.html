@@ -2,9 +2,11 @@
 <title>Aurora • Voice Studio</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#0a0d16;color:#f0f3ff;font:15px/1.5 system-ui,sans-serif;--accent:#94f3d9}main{max-width:1220px;margin:auto;padding:28px 4vw}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #25283a;padding-bottom:24px}b{letter-spacing:.13em}small,.dim,label{color:#a6aec4}small{font-size:12px}h1{font-size:32px;font-weight:500;letter-spacing:-.04em;margin:28px 0 0}h2{font-size:18px;font-weight:550;margin:0 0 18px}article{border:1px solid #292e40;background:#121724;border-radius:20px;padding:24px}section{display:grid;grid-template-columns:1.55fr 1fr;gap:20px;margin-top:22px}section>div{display:grid;gap:18px;align-content:start}textarea,input,button,select{font:inherit;color:inherit;accent-color:var(--accent);max-width:100%}textarea,select,button{background:#1e2537;border:1px solid #31394f;padding:10px 14px;border-radius:11px}textarea{width:100%;resize:vertical;font-size:21px;background:#0c101b;padding:18px}select{color:white;min-width:0}button{cursor:pointer;font-size:14px}button:hover{border-color:var(--accent)}button:disabled{opacity:.4;cursor:default}.primary{background:var(--accent);color:#082024;font-weight:650}label{display:flex;justify-content:space-between;gap:10px;margin:12px 0;align-items:center}label select{max-width:62%}input[type=range]{width:47%;margin-left:auto}output{min-width:42px;text-align:right;font-variant-numeric:tabular-nums;color:#e3e7fb}canvas{width:100%;height:88px;display:block;margin:10px 0 12px;background:linear-gradient(110deg,#161836,#112532);border-radius:14px}#state,.mint{color:var(--accent)}#hot{color:#ffa98a}#lex{font-size:14px}summary{cursor:pointer}details,.pad{margin-top:16px}.logo{display:inline-block;width:25px;height:25px;border:3px solid #aff6e4;border-radius:51% 49% 18% 82%/64% 69% 31% 36%;transform:rotate(15deg);box-shadow:inset 4px 2px 6px #9a92ff}#readout{overflow-wrap:anywhere;max-height:120px;overflow:auto}#warning{color:#ffb99b}meter{width:110px}.entry{margin:0 0 18px}.tag{background:#193431;border-radius:30px;padding:6px 12px;color:#99e6d4}@media(max-width:850px){section{grid-template-columns:1fr}article{padding:16px}}
+input[type=password],input[type=number],input[type=text]{min-width:0;width:54%;border-radius:8px;color:#eff4ff;background:#0d1222;border:1px solid #354059;padding:9px}
+[hidden]{display:none!important} #plan{line-height:1.55}#bill{color:var(--accent)}
 </style>
-<main><header><div class="row"><i class="logo"></i><b>AURORA</b><span class="dim">/ &nbsp; Voice Studio</span></div><div class="row"><small>1.1 QA</small><span class="tag">Локально</span><span id="state">Подключение…</span></div></header>
-<h1>Как звучит Аврора</h1><div class="dim">Эксперимент с Voice A · связь с B4 не установлена</div><div id="warning" role="alert"></div>
+<main><header><div class="row"><i class="logo"></i><b>AURORA</b><span class="dim">/ &nbsp; Voice Studio</span></div><div class="row"><small>1.2 QA</small><span class="tag">Локально</span><span id="state">Подключение…</span></div></header>
+<h1>Как звучит Аврора</h1><div class="dim">Локальный синтез • голос выбирает владелец</div><div id="warning" role="alert"></div>
 <section><div><article><div class="row entry"><h2 style="margin:0 auto 0 0">Реплика</h2><select id="example"><option>Приветствие</option><option>Проверка произношения</option><option>В игре</option></select></div>
 <textarea id="line" rows="4" maxlength="4000">Илья, привет! Как у тебя сегодня дела?</textarea>
 <canvas id="scope" width="1000" height="140"></canvas>
@@ -13,11 +15,27 @@
 <div class="pad" id="readout"></div>
 <details><summary>Словарь произношений</summary><p class="dim">Одна замена на строку. Словарь действует до закрытия страницы.</p>
 <textarea id="lex" placeholder="NEXORA=Нексора" rows="3"></textarea><button id="apply">Применить</button> <small id="applied"></small></details></article>
-<article><h2>Проверка диалога</h2><div class="row"><select id="stt"></select><select id="mode"><option value="ptt">PTT · кнопка или F8</option><option value="wake">По имени «Аврора»</option><option value="auto">По началу речи</option></select></div>
+<article><h2>Разговор</h2>
+<label>Ответы<select id="dialogue"><option value="rules">Локальные команды</option><option value="balanced">Balanced · OpenAI + свой TTS</option><option value="premium">Premium Live · OpenAI + Azure</option></select></label>
+<div id="cloud" hidden>
+<label>Ключ OpenAI<input id="key" type="password" autocomplete="off"></label>
+<div id="azure" hidden>
+<label>Ключ Azure Speech<input id="speechKey" type="password" autocomplete="off"></label>
+<label>Регион Azure<input id="region" type="text" placeholder="westeurope"></label>
+<label>USD за 1 млн символов<input id="price" type="number" min="1" max="1000" placeholder="По договору"></label>
+<label>Согласен на смену голоса в диалоге на Светлану<input type="checkbox" id="confirmVoice"></label>
+</div>
+<label>Лимит сеанса, USD<input type="number" id="limit" min=".001" step=".001" max="100" value="0"></label>
+<p id="plan" class="dim"></p>
+<label>Разрешаю передачу текста, расшифровок и истории этого режима, а также расходы в пределах оценки<input type="checkbox" id="consentText"></label>
+</div>
+<div class="row"><button id="configure">Применить режим</button><button id="ask">Спросить текстом</button></div>
+<p id="connected">Локальные команды · без сети</p><p id="bill"></p>
+<div class="row"><select id="stt"></select><select id="mode"><option value="ptt">PTT · кнопка или F8</option><option value="wake">По имени «Аврора»</option><option value="auto">По началу речи</option></select></div>
 <label>Микрофон<select id="mic"></select></label><label id="speakerLabel">Выход<select id="speaker"></select></label>
 <label>Чувствительность<input id="sensitivity" type="range" min="10" max="90" value="52"><output></output></label>
 <div class="row"><button id="listen">Включить</button><button id="off">Отключить</button><meter id="meter" min="0" max=".25"></meter><small id="hot">Микрофон выключен</small></div>
-<p id="transcript"></p><small>Только локальная проверка слуха, повтор фразы и время. В наушниках меньше риск эха. Автоматический режим остаётся активным до отключения.</small></article></div>
+<p id="transcript"></p><small>Без языковой модели доступны приветствие, повтор и время. Кнопка «Спросить текстом» берёт текст из поля «Реплика». В наушниках меньше риск эха. Автоматический режим остаётся активным до отключения.</small></article></div>
 <div><article><h2>Подача</h2><label>Синтез<select id="tts"></select></label>
 <label>Режим<select id="quality"></select></label>
 <small id="routeHint"></small>
@@ -30,7 +48,7 @@
 <label>Адаптация к смыслу<input type="checkbox" id="adaptive" checked></label>
 <small>Настроение влияет на темп, паузы и контур. Это косвенное управление. Для локальных акцентов требуется совпадение слов в записи.</small>
 <div class="pad row"><button id="store">Сохранить</button><button id="reset">Сбросить</button><select id="presets"><option value="">Мои настройки</option></select></div></article>
-<article><h2>Конфиденциальность</h2><p class="dim">Облако отключено. Реплики и аудио не записываются на диск автоматически. Сохранённые настройки остаются в этом браузере.</p><button id="clear">Очистить сеанс</button></article></div></section></main>
+<article><h2>Конфиденциальность</h2><p class="dim">Звук микрофона остаётся локально. Ключи действуют до смены режима или закрытия вкладки. В облачном режиме поставщик обрабатывает отправленный текст. Сохранённые настройки остаются в этом браузере.</p><button id="clear">Очистить сеанс</button></article></div></section></main>
 <script>
 const $=id=>document.getElementById(id), token=location.hash.slice(1)
 history.replaceState(null,'','/')
@@ -38,8 +56,30 @@ const ws=new WebSocket('ws://'+location.host+'/v1'),send=(op,data={})=>{if(ws.re
 ws.onopen=()=>ws.send(token)
 const ctx=new AudioContext({sampleRate:48000}),scope=$('scope'),pen=scope.getContext('2d'),analyser=ctx.createAnalyser()
 analyser.connect(ctx.destination)
+let configured='rules'
+const modeNames={rules:'Локальные команды',local:'Qwen 0.5B · на устройстве',balanced:'OpenAI · локальный голос',premium:'OpenAI + Azure · Светлана'}
+function refresh(){
+ let mode=$('dialogue').value
+ $('cloud').hidden=!['balanced','premium'].includes(mode);$('azure').hidden=mode!=='premium'
+ let rate=+$('price').value
+ $('plan').textContent='GPT-5 mini · $0,25 / $2 за миллион токенов входа / выхода. Резерв до $0,00465 за запрос.'+(mode==='premium'?' Дополнительно Azure за 200 символов ≈ $'+(rate*0.0002).toFixed(4)+'. Укажите действующий тариф, округлив вверх.':'')+' Лимит расчётный. Задайте также ограничение у провайдера.'
+ $('ask').disabled=mode!==configured
+ $('listen').disabled=!$('stt').options.length||mode!==configured
+}
+$('price').oninput=refresh
+$('dialogue').onchange=()=>{disable();$('consentText').checked=$('confirmVoice').checked=false;refresh()}
+$('configure').onclick=()=>{
+ const mode=$('dialogue').value,cloud=['balanced','premium'].includes(mode)
+ if(cloud&&(!$('consentText').checked||$('quality').value==='offline'||!$('key').value||!(+$('limit').value>0))){
+ $('warning').textContent='Для облака нужны согласие, ключ, лимит и выход из Offline.';return}
+ if(mode==='premium'&&(!$('confirmVoice').checked||!$('speechKey').value||!(+$('price').value>0))){$('warning').textContent='Подтвердите тембр и укажите тариф и ключ Azure.';return}
+ disable();$('stop').click()
+ send('conversation',{mode,consentText:$('consentText').checked,key:cloud?$('key').value:'',speechKey:mode==='premium'?$('speechKey').value:'',region:$('region').value,azurePerMillion:+$('price').value,limitMicros:Math.round(1e6*+$('limit').value),confirmVoice:$('confirmVoice').checked})
+ $('key').value=$('speechKey').value=''
+}
+$('ask').onclick=()=>{ctx.resume();send('profile',{settings:settings()});send('ask',{text:$('line').value})}
 const timeline=[]
-let jaw=0
+let jaw=0,frameSequence=0
 function face(state,position=0,n=null){
  let level=0
  if(state==='playing'){
@@ -50,7 +90,7 @@ function face(state,position=0,n=null){
  }
  jaw=level>.004 ? .55*jaw+.45*Math.min(1,level*9):0
  window.dispatchEvent(new CustomEvent('aurora-voice-frame',{detail:{
-    state,generation:gen,id:n?.id,sample:n?n.sample+Math.floor(position*48000):0,
+    state,sequence:++frameSequence,generation:gen,id:n?.id,provider:n?.provider,durationSamples:n?.duration,sample:n?n.sample+Math.floor(position*48000):0,
     level,jaw,activation:n?.plan.activation,valence:n?.plan.valence,alignment:'pcm'
  }}))
 }
@@ -59,7 +99,7 @@ function animate(){
  const t=ctx.getOutputTimestamp?.().contextTime??ctx.currentTime
  while(timeline.length&&timeline[0].end<=t)timeline.shift()
  const n=timeline[0]
- if(!n||t<n.start||paused)face(paused?'paused':'silence')
+ if(!n||t<n.start||paused)face(paused?'paused':'silence',n?Math.max(0,t-n.start):0,n)
  else face('playing',t-n.start,n)
 }
 let wave=new Uint8Array(analyser.fftSize)
@@ -72,7 +112,7 @@ const qualityLabels={fast:'Fast Local',balanced:'Balanced',natural:'Natural Loca
 function controls(){
  let v=voices[$('tts').value],fast=$('quality').value==='fast'
  for(let k of ['contour','focus','pace','emotion','adaptive','intensity']){
- const supported=v.rateControl&&(!['focus','contour'].includes(k)||!fast)&&(k!=='focus'||v.wordFocus)
+ const supported=(k!=='contour'||v.psola)&&v.rateControl&&(!['focus','contour'].includes(k)||!fast)&&(k!=='focus'||v.wordFocus)
  $(k).closest('label').style.display=supported?'flex':'none'
  }
  $('routeHint').textContent=v.rateControl?'Локально · эмоции через просодию':'Serena · другой тембр, генерация медленнее реального времени. Только паузы между фразами.'
@@ -88,7 +128,8 @@ $('tts').onchange=()=>{
  if(!confirm('Сменить голос на '+voices[key].identity+'? Тембр изменится.')){$('tts').value=activeVoice;return}
  $('stop').click();choices('natural');send('route',{quality:$('quality').value,provider:key,confirmVoice:true})
 }
-$('quality').onchange=()=>{controls();send('route',{quality:$('quality').value})}
+$('quality').onchange=()=>{if($('quality').value==='offline'&&['balanced','premium'].includes(configured)){
+ disable();$('stop').click();$('dialogue').value='rules';send('conversation',{mode:'rules'})}controls();send('route',{quality:$('quality').value})}
 const settings=()=>({pace:+$('pace').value,gap:+$('gap').value,focus:$('focus').value/100,contour:$('contour').value/100,emotion:$('emotion').value,intensity:$('intensity').value/100,adaptive:$('adaptive').checked})
 function restore(p){for(let [k,v] of Object.entries(p)){if(k=='adaptive')$(k).checked=v;else $(k).value=['focus','contour','intensity'].includes(k)?Math.round(v*100):v}ranges.forEach(r=>r.oninput())}
 let initial,presets=JSON.parse(localStorage.voiceProfiles||'{}')
@@ -104,16 +145,16 @@ $('stop').onclick=()=>{stopped=true;silence();send('cancel');clearAudio()}
 $('speak').onclick=()=>{ctx.resume();$('warning').textContent='';send('profile',{settings:settings()});send('speak',{text:$('line').value})}
 $('pause').onclick=()=>send(paused?'resume':'pause')
 $('apply').onclick=()=>{send('dictionary',{entries:Object.fromEntries($('lex').value.split('\n').filter(Boolean).map(s=>s.split('=')))})}
-$('clear').onclick=()=>{$('stop').click();disable();for(let x of ['line','lex'])$(x).value='';for(let x of ['transcript','readout'])$(x).textContent='';$('apply').click()}
+$('clear').onclick=()=>{$('stop').click();disable();send('forget');$('key').value=$('speechKey').value='';for(let x of ['line','lex'])$(x).value='';for(let x of ['transcript','readout'])$(x).textContent='';$('apply').click()}
 function schedule(m){
  const pcm=new Int16Array(Uint8Array.from(atob(m.data),c=>c.charCodeAt(0)).buffer)
  if(first){$('ttfa').textContent='До первого PCM · '+Math.round(performance.now()-t0)+' мс';first=false}
  const b=ctx.createBuffer(1,pcm.length,48000);b.copyToChannel(Float32Array.from(pcm,x=>x/32768),0)
  const s=ctx.createBufferSource();s.buffer=b;s.connect(analyser);sources.add(s)
- const done=(chunk.remaining-=pcm.length)===0
+ const done=chunk.samples===null?m.final:(chunk.remaining-=pcm.length)===0
  s.onended=()=>{sources.delete(s);if(done&&m.generation===gen&&!stopped)send('played',{id:m.id,generation:gen})}
  offset=Math.max(ctx.currentTime+.022,offset)
- timeline.push({id:m.id,start:offset,end:offset+b.duration,pcm,plan:chunk.plan,sample:chunk.samples-chunk.remaining-pcm.length})
+ timeline.push({id:m.id,start:offset,end:offset+b.duration,pcm,plan:chunk.plan,sample:chunk.sent,duration:chunk.samples,provider:chunk.provider});chunk.sent+=pcm.length
  s.start(offset);offset+=b.duration;frames.push(pcm)
 }
 ws.onmessage=({data})=>{
@@ -122,22 +163,25 @@ ws.onmessage=({data})=>{
  gen=m.generation
  switch(m.event){
  case 'capabilities':
- voices=m.voices;for(let [k,v] of Object.entries(voices))$('tts').add(new Option(k==='baya'?'Voice A · Baya':'Serena · Qwen 0.6B',k));choices(m.quality);m.providers.forEach(x=>$('stt').add(new Option(({vosk:'Vosk Small',giga:'GigaAM v3 INT8',zip:'Zipformer RU'})[x],x)))
+ voices=m.voices;for(let [k,v] of Object.entries(voices))$('tts').add(new Option(v.identity,k));choices(m.quality);m.providers.forEach(x=>$('stt').add(new Option(({vosk:'Vosk Small',giga:'GigaAM v3 INT8',zip:'Zipformer RU'})[x],x)))
  if(m.providers.includes('giga'))$('stt').value='giga'
  $('listen').disabled=!m.providers.length
  m.emotions.forEach(x=>$('emotion').add(new Option(x)));initial=settings()
  if(!m.focus)$('accentLabel').style.display='none'
- $('state').textContent='Готово';break
+ if(m.localChat)$('dialogue').add(new Option(modeNames.local,'local'),1)
+ refresh();$('state').textContent='Готово';break
+ case 'conversation':configured=m.mode;$('connected').textContent=modeNames[m.mode]+(['balanced','premium'].includes(m.mode)?' · передача текста включена':' · без сети');refresh();break
+ case 'cost':$('bill').textContent='Резерв $'+(m.usedMicros/1e6).toFixed(6)+' из $'+(m.limitMicros/1e6).toFixed(4);break
  case 'route':activeVoice=m.provider;$('tts').value=m.provider;choices(m.quality);break
  case 'dropped':$('state').textContent='Пропущено · '+m.reason;break
  case 'synthesis':clearAudio();first=true;t0=performance.now();lastGap=0;$('state').textContent='Синтез';break
  case 'phrase':
  if(lastGap){offset+=lastGap/1000;frames.push(new Int16Array(lastGap*48))}
- lastGap=m.plan.gap_ms;chunk={remaining:m.samples,samples:m.samples,plan:m.plan};$('readout').textContent=m.plan.text;$('tech').textContent=m.mode+(m.plan.pace?' · '+m.plan.pace+'%':'')+' '+m.focus.join(', ');break
+ lastGap=m.plan.gap_ms;chunk={provider:m.provider,sent:0,remaining:m.samples,samples:m.samples,plan:m.plan};$('readout').textContent=m.plan.text;$('tech').textContent=m.mode+(m.plan.pace?' · '+m.plan.pace+'%':'')+' '+m.focus.join(', ');break
  case 'pcm':if(!stopped){schedule(m);$('state').textContent='Озвучивание'}break
  case 'pause':paused=true;ctx.suspend();$('pause').textContent='Продолжить';break
  case 'resume':paused=false;ctx.resume();$('pause').textContent='Пауза';break
- case 'stop':silence();clearAudio();stopped=false;$('state').textContent=m.reason==='interrupt'?'Перебито':'Остановлено · '+m.reason;break
+ case 'stop':silence();if(m.reason==='budget')$('warning').textContent='Достигнут лимит. Выберите локальный режим.';clearAudio();stopped=false;$('state').textContent=m.reason==='interrupt'?'Перебито':'Остановлено · '+m.reason;break
  case 'end':$('state').textContent='Готово';$('save').disabled=!frames.length;break
  case 'dictionary':$('applied').textContent='Сохранено в сеансе · '+m.count;break
  case 'level':$('meter').value=m.rms;break
@@ -165,6 +209,7 @@ function disable(notify=true){
  if(cap)cap.close();cap=null;$('hot').textContent='Микрофон выключен';$('meter').value=0;$('listen').textContent='Включить'
 }
 async function enable(){
+ if($('listen').disabled)return
  if(recording){const ptt=$('mode').value==='ptt';if(ptt)send('release');disable(!ptt);return}
  if(ws.readyState!==1)return
  const id=++attempt;await ctx.resume();if(id!==attempt)return
@@ -190,7 +235,7 @@ if(!ctx.setSinkId)$('speakerLabel').style.display='none'
 $('speaker').onchange=()=>ctx.setSinkId($('speaker').value).catch(()=>$('warning').textContent='Выход недоступен')
 navigator.mediaDevices.ondevicechange=async()=>{await devices();if(ctx.setSinkId&&!$('speaker').value)ctx.setSinkId('')}
 devices()
-ws.onclose=()=>{disable(false);silence();$('state').textContent='Соединение закрыто'}
+ws.onclose=()=>{$('key').value=$('speechKey').value='';disable(false);silence();$('state').textContent='Соединение закрыто'}
 let held=false
 window.addEventListener('keydown',e=>{if(e.code==='F8'&&!e.repeat&&!recording&&$('mode').value==='ptt'&&!$('listen').disabled){e.preventDefault();held=true;enable()}})
 function release(){if(held){held=false;if(recording)enable();else disable()}}
