@@ -506,6 +506,18 @@ class Session:
             if quality == "offline" and self.conversation.key:
                 await self.emit("error", code="disable_cloud_first")
                 return
+            # Switch provider and saved delivery together, including during listening.
+            applied = {}
+            if "settings" in m:
+                settings = m["settings"]
+                if not isinstance(settings, dict) or settings.keys() != asdict(Profile()).keys():
+                    raise ValueError("full profile required")
+                profile = Profile(**settings)
+                if profile.focus and not routes[provider]["wordFocus"]:
+                    await self.emit("error", code="alignment_unavailable")
+                    return
+                self.profile = profile
+                applied["settings"] = asdict(profile)
             self.gaming.enabled = False
             self.provider, self.quality = provider, quality
             await self.emit(
@@ -513,6 +525,7 @@ class Session:
                 provider=provider,
                 quality=quality,
                 identity=routes[provider]["identity"],
+                **applied,
             )
         elif op == "cancel":
             await self.cancel()

@@ -18,6 +18,26 @@ class Qualification(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.s.close()
 
+    async def test_conversation_profile_switch(self):
+        settings = dict(pace=105)
+        command = dict(op="route", quality="natural", provider="baya", settings=settings)
+        before = self.s.profile
+        with self.assertRaises(ValueError):
+            await self.s.dispatch(command)
+        command["settings"] = dict(
+            pace=105, gap=80, emotion="дружелюбное", adaptive=True,
+            intensity=.85, focus=.78, contour=.32,
+        )
+        await self.s.dispatch(command)
+        self.assertEqual(self.log[-1]["code"], "alignment_unavailable")
+        self.assertEqual((self.s.quality, self.s.profile), ("balanced", before))
+        self.s.host.align = object()
+        await self.s.dispatch(command)
+        self.assertEqual(self.log[-1]["settings"], command["settings"])
+        self.assertEqual((self.s.quality, self.s.profile.focus), ("natural", .78))
+        self.assertIsNone(self.s.listener)
+        self.assertFalse(self.s.q)
+
     async def test_resume_after_silence(self):
         self.s.host.decode = AsyncMock(return_value="вся фраза")
         for tail in (b"a", b"b"):

@@ -17,6 +17,8 @@ input[type=password],input[type=number],input[type=text]{min-width:0;width:54%;b
 <details><summary>Словарь произношений</summary><p class="dim">Одна замена на строку. Словарь действует до закрытия страницы.</p>
 <textarea id="lex" placeholder="NEXORA=Нексора" rows="3"></textarea><button id="apply">Применить</button> <small id="applied"></small></details></article>
 <article><h2>Разговор</h2>
+<div class="row"><button id="favorite" disabled>★ Просодия для разговора</button>
+<small id="favoriteStatus" role="status"></small></div>
 <label>Ответы<select id="dialogue"><option value="rules">Локальные команды</option><option value="balanced">Balanced · OpenAI + свой TTS</option><option value="premium">Premium Live · OpenAI + Azure</option></select></label>
 <div id="cloud" hidden>
 <label>Ключ OpenAI<input id="key" type="password" autocomplete="off"></label>
@@ -134,19 +136,24 @@ $('quality').onchange=()=>{if($('quality').value==='offline'&&['balanced','premi
 const settings=()=>({pace:+$('pace').value,gap:+$('gap').value,focus:$('focus').value/100,contour:$('contour').value/100,emotion:$('emotion').value,intensity:$('intensity').value/100,adaptive:$('adaptive').checked})
 function restore(p){for(let [k,v] of Object.entries(p)){if(k=='adaptive')$(k).checked=v;else $(k).value=['focus','contour','intensity'].includes(k)?Math.round(v*100):v}ranges.forEach(r=>r.oninput())}
 let initial,presets=JSON.parse(localStorage.voiceProfiles||'{}')
+const prosody={pace:105,gap:80,emotion:'дружелюбное',adaptive:true,intensity:.85,focus:.78,contour:.32}
+const favorite={voice:'baya',quality:'natural',profile:prosody}
+$('favorite').onclick=()=>selectTake(favorite,false)
 function selectTake(p,play){
  if(!voices[p.voice]?.modes.includes(p.quality)){ $('warning').textContent='Установите выбранный голос';return }
  if(p.voice!==activeVoice&&!confirm('Сменить тембр на '+voices[p.voice].identity+'?'))return
  if(configured==='premium'||(p.quality==='offline'&&configured==='balanced')){ $('warning').textContent='Сначала отключите облачный режим';return }
- ctx.resume();$('stop').click()
- send('route',{provider:p.voice,quality:p.quality,confirmVoice:true})
+ if(p.profile.focus&&!voices[p.voice].wordFocus){$('warning').textContent='Для акцентов нужен Vosk. Проверьте модели и перезапустите Studio.';return}
+ if(play)ctx.resume()
+ $('warning').textContent='';$('stop').click()
  restore(p.profile)
- if(play)$('speak').click()
+ send('route',{provider:p.voice,quality:p.quality,confirmVoice:true,settings:settings()})
+ if(play)send('speak',{text:$('line').value})
 }
 function takes(){
  for(const [name,voice,profile] of [
  ['Baya','baya',{pace:100,adaptive:false}],
- ['Просодия','baya',{pace:105,gap:80,emotion:'дружелюбное',intensity:.85,focus:voices.baya.wordFocus?.78:0,contour:.32}],
+ [voices.baya.wordFocus?'Просодия':'Просодия без акцентов','baya',{...prosody,focus:voices.baya.wordFocus?.78:0}],
  ['Tiny F','tiny',{pace:100,adaptive:false}],
  ['Serena','serena',{pace:100,adaptive:false}]
  ]){
@@ -159,7 +166,9 @@ function takes(){
 function populate(){ $('presets').length=1;Object.keys(presets).forEach(n=>$('presets').add(new Option(n,n))) }populate()
 $('store').onclick=()=>{let n=prompt('Название профиля');if(n&&n.length<=40&&n!='__proto__'){presets[n]={voice:activeVoice,quality:$('quality').value,profile:settings()};localStorage.voiceProfiles=JSON.stringify(presets);populate()}}
 $('presets').onchange=e=>{if(e.target.value){let p=presets[e.target.value];if(p.profile)selectTake(p,false);else restore(p)}}
-$('reset').onclick=()=>restore(initial)
+function clearFavorite(){if(voices.baya?.wordFocus)$('favoriteStatus').textContent=''}
+for(const k of Object.keys(prosody))$(k).addEventListener('input',clearFavorite)
+$('reset').onclick=()=>{restore(initial);clearFavorite();send('profile',{settings:settings()})}
 const examples=[$('line').value,'Aurora, NEXORA, TeachApp, Minecraft, Discord, NVIDIA и Steam. На компьютере 32 ГБ памяти. Встреча 16.05.2027 в 14:30.','Ой, подожди! У тебя крипер прямо за спиной!']
 $('example').onchange=e=>$('line').value=examples[e.target.selectedIndex]
 function silence(){timeline.length=0;face("stop");sources.forEach(s=>{s.onended=null;s.stop()});sources.clear();offset=0;lastGap=0;paused=false;$('pause').textContent='Пауза';ctx.resume()}
@@ -191,12 +200,17 @@ ws.onmessage=({data})=>{
  $('listen').disabled=!m.providers.length
  m.emotions.forEach(x=>$('emotion').add(new Option(x)));initial=settings();takes()
  if(!m.focus)$('accentLabel').style.display='none'
+ $('favorite').disabled=!voices.baya.wordFocus
+ if(!voices.baya.wordFocus)$('favoriteStatus').textContent='Для полной версии установите Vosk'
  if(m.auroraProvider){modeNames.aurora='Aurora AI · локально';$('dialogue').add(new Option(modeNames.aurora,'aurora'),1)}
  if(m.localChat)$('dialogue').add(new Option(modeNames.local,'local'),1)
  refresh();$('state').textContent='Готово';break
  case 'conversation':configured=m.mode;$('connected').textContent=modeNames[m.mode]+(['balanced','premium'].includes(m.mode)?' · передача текста включена':' · без сети');refresh();break
  case 'cost':$('bill').textContent='Резерв $'+(m.usedMicros/1e6).toFixed(6)+' из $'+(m.limitMicros/1e6).toFixed(4);break
- case 'route':activeVoice=m.provider;$('tts').value=m.provider;choices(m.quality);break
+ case 'route':
+ activeVoice=m.provider;$('tts').value=m.provider;choices(m.quality)
+ if(voices.baya.wordFocus)$('favoriteStatus').textContent=m.provider==='baya'&&m.quality==='natural'&&Object.keys(prosody).every(k=>m.settings?.[k]===prosody[k])?'Профиль применён':''
+ break
  case 'dropped':$('state').textContent='Пропущено · '+m.reason;break
  case 'synthesis':clearAudio();first=true;t0=performance.now();lastGap=0;$('state').textContent='Синтез';break
  case 'phrase':
@@ -259,7 +273,7 @@ if(!ctx.setSinkId)$('speakerLabel').style.display='none'
 $('speaker').onchange=()=>ctx.setSinkId($('speaker').value).catch(()=>$('warning').textContent='Выход недоступен')
 navigator.mediaDevices.ondevicechange=async()=>{await devices();if(ctx.setSinkId&&!$('speaker').value)ctx.setSinkId('')}
 devices()
-ws.onclose=()=>{$('key').value=$('speechKey').value='';disable(false);silence();$('state').textContent='Соединение закрыто'}
+ws.onclose=()=>{$('favorite').disabled=true;$('favoriteStatus').textContent='';$('key').value=$('speechKey').value='';disable(false);silence();$('state').textContent='Соединение закрыто'}
 let held=false
 window.addEventListener('keydown',e=>{if(e.code==='F8'&&!e.repeat&&!recording&&$('mode').value==='ptt'&&!$('listen').disabled){e.preventDefault();held=true;enable()}})
 function release(){if(held){held=false;if(recording)enable();else disable()}}

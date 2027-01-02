@@ -28,11 +28,12 @@ class Client:
     async def cancel_group(self, game_session, group):
         await self.command("cancelGroup", gameSession=game_session, group=group)
 
-    async def route(self, quality, provider=None, confirm_voice=False):
+    async def route(self, quality, provider=None, confirm_voice=False, *, settings=None):
         await self.command(
             "route",
             quality=quality,
             confirmVoice=confirm_voice,
+            **({"settings": settings} if settings is not None else {}),
             **({"provider": provider} if provider else {}),
         )
 
