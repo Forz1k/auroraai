@@ -12,6 +12,10 @@ def wake(text):
 
 
 class Gate:
+    END_FRAMES = 15
+    EARLIEST = 6
+    LATEST = 12
+
     def __init__(self, threshold=0.48, ptt=False):
         import onnxruntime as ort
 
@@ -28,6 +32,7 @@ class Gate:
         self.threshold, self.ptt = threshold, ptt
         self.pre = deque(maxlen=7)
         self.count = self.silent = 0
+        self.speculated = False
         self.audio = bytearray()
         self.pending = b""
 
@@ -49,6 +54,8 @@ class Gate:
             active = self.ptt or prob.item() >= self.threshold
             self.count = self.count + 1 if active else 0
             self.silent = 0 if active else self.silent + 1
+            if active:
+                self.speculated = False
             if not self.audio:
                 self.pre.append(chunk)
                 if self.count >= (1 if self.ptt else 3):
@@ -57,11 +64,19 @@ class Gate:
                     events.append(("start", None))
             else:
                 self.audio.extend(chunk)
-                if self.silent >= 15 or len(self.audio) >= 32000 * 18:
+                if self.silent >= self.END_FRAMES or len(self.audio) >= 32000 * 18:
                     events.append(("final", self.flush()))
-                elif self.silent == 6 and not self.ptt:
-                    # Speculate on the unmodified final buffer. Never advance the endpoint.
-                    events.append(("candidate", bytes(self.audio) + bytes(9 * 1024)))
+                elif (
+                    not self.ptt
+                    and not self.speculated
+                    and self.EARLIEST <= self.silent <= self.LATEST
+                    and not np.any(x)
+                ):
+                    # Wait for digital silence before predicting a zero tail.
+                    # At most one candidate per pause. Final PCM still has to match exactly.
+                    remaining = (self.END_FRAMES - self.silent) * len(chunk)
+                    events.append(("candidate", bytes(self.audio) + bytes(remaining)))
+                    self.speculated = True
                 elif self.silent == 0 and len(self.audio) % (1024 * 36) == 0:
                     events.append(("partial", bytes(self.audio)))
         return events
@@ -69,5 +84,6 @@ class Gate:
     def flush(self):
         data = bytes(self.audio)
         self.audio.clear()
+        self.speculated = False
         self.count = self.silent = 0
         return data
