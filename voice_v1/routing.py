@@ -152,7 +152,8 @@ def capabilities(host):
             wordFocus=bool(obj.align),
             emotion="prosody-based" if key != "serena" else "none",
             styleInstructions=False,
-            modes=list(QUALITY) if key != "serena" else ["natural", "offline"],
+            modes=(["natural", "offline"] if key == "serena" else
+                   list(QUALITY) + (["expressive"] if key == "baya" else [])),
         )
         for key, obj in providers.items()
     }

@@ -321,3 +321,73 @@ def conversational(mood, text, profile, scene="chat"):
             focus=min(0.85, p.focus * (0.7 + 0.25 * caution + 0.2 * detail)),
         )
         previous_question = question
+
+
+@dataclass(frozen=True)
+class ExpressivePhrase(Phrase):
+    inflection: str
+    # Relative semitones at equal intervals over the voiced region.
+    melody: tuple
+
+
+def inflection(text, scene, emotion):
+    s = text.casefold().rstrip('»”") ]')
+    if scene in ("danger", "damage") or re.search(
+        r"\b(осторожно|берегись|уворачивайся|за спиной|отскочи)\b", s
+    ):
+        return "alert"
+    if re.search(r"\b(не переживай|я рядом|спокойной ночи|отдохни|не спеши)\b", s):
+        return "comfort"
+    if re.search(r"\b(да ладно|серьёзно|не ожидала|ничего себе|неужели)\b", s):
+        return "surprise"
+    if "?" in s[-2:]:
+        if re.match(r"^(?:а |ну |и )?(кто|что|как|зачем|почему|куда|где|когда|чем)\b", s):
+            return "open"
+        return "question"
+    if re.search(r"\b(подожди|кажется|пожалуй|дай подумать)\b", s) or s.endswith("…"):
+        return "thinking"
+    if scene == "success" or re.search(r"\b(ура|получилось|успели|здорово|отлично)\b", s):
+        return "joy"
+    if emotion in ("спокойное", "сочувствующее", "уставшее", "грустное"):
+        return "comfort"
+    if emotion == "удивлённое":
+        return "surprise"
+    if emotion == "задумчивое":
+        return "thinking"
+    if emotion in ("радостное", "весёлое", "воодушевлённое"):
+        return "joy"
+    return "statement"
+
+
+# Rate adjustment, pause adjustment in ms, additional pitch contour in semitones.
+INFLECTIONS = {
+    "alert": (4, -32, (.2, 1.45, .25, .65, -.85)),
+    "comfort": (-5, 86, (.05, .32, .05, -.45, -.95)),
+    "surprise": (-3, 96, (-.35, 1.6, .4, 1.15, -.45)),
+    "open": (0, 38, (.3, 1.05, .15, -.15, -.75)),
+    "question": (-1, 52, (0, .2, -.3, 1.45, .35)),
+    "thinking": (-4, 105, (.15, -.4, -.25, .5, -.2)),
+    "joy": (3, 24, (0, 1.25, .35, .95, -.45)),
+    "statement": (0, 0, (0, .35, .05, -.1, -.45)),
+}
+
+
+def expressive(mood, text, profile, scene="chat"):
+    """Opt-in Baya contour layer. Preserve the conversational preset unchanged."""
+    from dataclasses import asdict
+
+    for p in conversational(mood, text, profile, scene):
+        if not profile.adaptive or not profile.intensity:
+            yield p
+            continue
+        kind = inflection(p.text, scene, profile.emotion)
+        rate, pause, curve = INFLECTIONS[kind]
+        amount = profile.intensity
+        depth = amount * min(1.0, profile.contour / .32)
+        values = asdict(p)
+        values["pace"] = max(85, min(115, p.pace + round(rate * amount)))
+        if profile.gap:
+            values["gap_ms"] = max(0, min(550, p.gap_ms + round(pause * amount)))
+        yield ExpressivePhrase(
+            **values, inflection=kind, melody=tuple(v * depth for v in curve)
+        )

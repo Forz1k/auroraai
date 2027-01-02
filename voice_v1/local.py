@@ -110,7 +110,8 @@ class Baya:
                     info.update(mode="no_match", words=words)
                     return pcm, info
             y = postprocess(
-                pcm, {"controls": {"base_rate_pct": 100}}, spans, contour_gain=p.contour
+                pcm, {"controls": {"base_rate_pct": 100}}, spans,
+                contour_gain=p.contour, melody=getattr(p, "melody", ())
             )
             if not 0.88 <= len(y) / len(pcm) <= 1.22:
                 raise ValueError("duration drift")

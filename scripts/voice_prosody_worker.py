@@ -136,7 +136,7 @@ class Recognizer:
         if getattr(self,'model',None):self.lib.vosk_model_free(self.model);self.model=None
         if self.dll_dir:self.dll_dir.close();self.dll_dir=None
 
-def postprocess(pcm,plan,spans,*,contour_gain=1.0):
+def postprocess(pcm,plan,spans,*,contour_gain=1.0,melody=()):
     """Same continuous PSOLA strategy as the approved Auto Prosody audition."""
     import numpy as np, parselmouth as pm
     from scipy.ndimage import gaussian_filter1d
@@ -164,6 +164,11 @@ def postprocess(pcm,plan,spans,*,contour_gain=1.0):
       i=ix[np.argmax(f[ix])] if gain>0 else ix[np.argmin(f[ix])]
       bump=gain*np.exp(-.5*((t-t[i])/max(.065,(stop-start)*.30))**2)
       taper=np.clip(np.minimum((t-start+.08)/.10,(stop+.08-t)/.10),0,1);ext+=bump*taper
+    if melody and any(melody) and t[-1]-t[0] >= .16:
+        # Smooth relative pitch, keeping the original voiced/unvoiced boundaries.
+        shape=np.interp(t,np.linspace(t[0],t[-1],len(melody)),melody)
+        shape=gaussian_filter1d(shape,.035/np.median(np.diff(t)),mode='nearest')
+        ext=np.clip(ext+shape,-1.8,1.8)
     call(pt,'Remove points between',0,duration)
     for tm,fr in zip(t,f*2**(ext/12)):call(pt,'Add point',float(tm),float(fr))
     call([pt,m],'Replace pitch tier');y=call(m,'Get resynthesis (overlap-add)').values[0].copy()
