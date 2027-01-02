@@ -136,7 +136,7 @@ class Recognizer:
         if getattr(self,'model',None):self.lib.vosk_model_free(self.model);self.model=None
         if self.dll_dir:self.dll_dir.close();self.dll_dir=None
 
-def postprocess(pcm,plan,spans,*,contour_gain=1.0,melody=()):
+def postprocess(pcm,plan,spans,*,contour_gain=1.0,melody=(),pulse=()):
     """Same continuous PSOLA strategy as the approved Auto Prosody audition."""
     import numpy as np, parselmouth as pm
     from scipy.ndimage import gaussian_filter1d
@@ -151,13 +151,24 @@ def postprocess(pcm,plan,spans,*,contour_gain=1.0,melody=()):
     d=gaussian_filter1d(d,.075/(ts[1]-ts[0]),mode='nearest')
     snd=pm.Sound(x,sampling_frequency=RATE);m=call(snd,'To Manipulation',.008,125,470)
     pt=call(m,'Extract pitch tier');dt=call(m,'Extract duration tier')
-    for t,v in zip(ts[::3],d[::3]):call(dt,'Add point',float(t),float(v))
-    call([dt,m],'Replace duration tier')
     n=call(pt,'Get number of points')
     if n<4:raise ValueError('unreliable pitch')
     t=np.array([call(pt,'Get time from index',i+1) for i in range(n)])
     f=np.array([call(pt,'Get value at index',i+1) for i in range(n)])
     center=np.median(f);st=12*np.log2(f/center);ext=2.2*np.tanh(st/5.0)*contour_gain
+    if pulse and t[-1]-t[0] >= .25:
+        # Prefer a sustained voiced peak near the target, ignoring isolated F0 spikes.
+        target,lift,stretch=pulse
+        relative=(t-t[0])/(t[-1]-t[0])
+        score=gaussian_filter1d(np.clip(st,-4,4),4)-22*(relative-target)**2
+        peak=t[np.argmax(score)]
+        width=min(.135,(t[-1]-t[0])*.17)
+        ext+=lift*np.exp(-.5*((t-peak)/width)**2)
+        hold=np.exp(-.5*((ts-peak)/width)**2)
+        lead=np.exp(-.5*((ts-peak+2.3*width)/(1.25*width))**2)
+        d=np.clip(d*(1+stretch*(hold-.55*lead)),.87,1.25)
+    for tm,v in zip(ts[::3],d[::3]):call(dt,'Add point',float(tm),float(v))
+    call([dt,m],'Replace duration tier')
     for start,stop,a in spans:
       gain=a['relative_pitch_cents']/100;ix=np.flatnonzero((t>=start)&(t<=stop))
       if not len(ix) or gain==0:continue
@@ -168,7 +179,8 @@ def postprocess(pcm,plan,spans,*,contour_gain=1.0,melody=()):
         # Smooth relative pitch, keeping the original voiced/unvoiced boundaries.
         shape=np.interp(t,np.linspace(t[0],t[-1],len(melody)),melody)
         shape=gaussian_filter1d(shape,.035/np.median(np.diff(t)),mode='nearest')
-        ext=np.clip(ext+shape,-1.8,1.8)
+        limit=2.7 if pulse else 1.8
+        ext=np.clip(ext+shape,-limit,limit)
     call(pt,'Remove points between',0,duration)
     for tm,fr in zip(t,f*2**(ext/12)):call(pt,'Add point',float(tm),float(fr))
     call([pt,m],'Replace pitch tier');y=call(m,'Get resynthesis (overlap-add)').values[0].copy()

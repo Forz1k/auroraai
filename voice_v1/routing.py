@@ -153,7 +153,7 @@ def capabilities(host):
             emotion="prosody-based" if key != "serena" else "none",
             styleInstructions=False,
             modes=(["natural", "offline"] if key == "serena" else
-                   list(QUALITY) + (["expressive"] if key == "baya" else [])),
+                   list(QUALITY) + (["expressive", "lively"] if key == "baya" else [])),
         )
         for key, obj in providers.items()
     }

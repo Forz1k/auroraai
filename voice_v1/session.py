@@ -13,7 +13,7 @@ from datetime import datetime
 import numpy as np
 
 from . import VERSION
-from .speech import conversational, expressive
+from .speech import conversational, expressive, lively
 from .routing import RANK, Request, capabilities, label
 
 
@@ -205,6 +205,8 @@ class Session:
 
     async def phrases(self, req):
         def plan(text):
+            if req.quality == "lively" and req.provider == "baya":
+                return lively(self.mood, text, req.profile, req.scene)
             if req.quality == "expressive" and req.provider == "baya":
                 return expressive(self.mood, text, req.profile, req.scene)
             if req.quality == "natural" and req.provider in ("baya", "tiny"):

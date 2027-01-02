@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import replace
 
-from .speech import Mood, Profile, conversational, expressive
+from .speech import Mood, Profile, conversational, expressive, lively
 from .routing import capabilities, Request
 from .session import Session
 from .test_engine import Stub
@@ -9,6 +9,15 @@ from .test_engine import Stub
 
 class Expression(unittest.IsolatedAsyncioTestCase):
     profile = Profile(pace=105, gap=80, contour=.32, intensity=.85, emotion="дружелюбное")
+
+    def test_lively_contrast(self):
+        line = "Осторожно! Крипер за спиной! Я рядом."
+        first, second, calm = lively(Mood(), line, self.profile)
+        self.assertNotEqual(first.pulse[0], second.pulse[0])
+        self.assertGreater(first.pulse[1], calm.pulse[1])
+        self.assertLess(first.gap_ms, calm.gap_ms)
+        muted = replace(self.profile, intensity=0)
+        self.assertEqual(list(lively(Mood(), line, muted)), list(conversational(Mood(), line, muted)))
 
     def test_question_and_alarm(self):
         line = "А ты уверена? Почему ты так думаешь? Осторожно! Я рядом."
@@ -35,6 +44,7 @@ class Expression(unittest.IsolatedAsyncioTestCase):
         host = Stub()
         host.voices = dict(baya=host, tiny=host, serena=host)
         self.assertEqual([k for k,v in capabilities(host).items() if "expressive" in v["modes"]], ["baya"])
+        self.assertEqual([k for k,v in capabilities(host).items() if "lively" in v["modes"]], ["baya"])
         async def send(event):
             self.assertEqual(event["event"], "route")
         s = Session(host, send)

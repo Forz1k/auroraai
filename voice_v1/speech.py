@@ -391,3 +391,53 @@ def expressive(mood, text, profile, scene="chat"):
         yield ExpressivePhrase(
             **values, inflection=kind, melody=tuple(v * depth for v in curve)
         )
+
+
+@dataclass(frozen=True)
+class LivelyPhrase(ExpressivePhrase):
+    # Target region, local pitch lift in semitones, duration stretch.
+    pulse: tuple
+
+
+# Keep the lead-in brisk and give one voiced peak room to unfold.
+# Values are additional changes relative to expressive, not a global pitch shift.
+PULSES = {
+    "alert":     (.30, 1.75, .10, -12),
+    "comfort":   (.64, .45, .17, 48),
+    "surprise":  (.67, 2.05, .22, 95),
+    "open":      (.32, 1.30, .12, 25),
+    "question":  (.76, 1.65, .15, 32),
+    "thinking":  (.38, .80, .19, 65),
+    "joy":       (.45, 1.85, .16, -20),
+    "statement": (.52, .85, .09, 8),
+}
+
+
+def lively(mood, text, profile, scene="chat"):
+    from dataclasses import asdict
+
+    previous = None
+    for p in expressive(mood, text, profile, scene):
+        if not isinstance(p, ExpressivePhrase):
+            yield p
+            continue
+        kind = p.inflection
+        if kind == "statement" and re.match(r"^(?:\w+,\s*)?привет\b", p.text, re.I):
+            kind = "joy"
+        target, lift, stretch, rest = PULSES[kind]
+        # Give repeated reactions a different landing instead of a second identical rise.
+        if previous == kind:
+            target = .69 if target < .5 else .35
+            lift *= .78
+        amount = profile.intensity
+        depth = amount * min(1., profile.contour / .32)
+        values = asdict(p)
+        values["inflection"] = kind
+        if profile.gap:
+            values["gap_ms"] = min(550, max(0, p.gap_ms + round(amount * rest)))
+        values["melody"] = tuple(
+            v * 1.35 - depth * (.72 if i == 4 and kind != "question" else .28)
+            for i, v in enumerate(p.melody)
+        )
+        yield LivelyPhrase(**values, pulse=(target, lift * depth, stretch * amount))
+        previous = kind

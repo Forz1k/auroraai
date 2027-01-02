@@ -19,6 +19,7 @@ input[type=password],input[type=number],input[type=text]{min-width:0;width:54%;b
 <article><h2>Разговор</h2>
 <div class="row"><button id="favorite" disabled>★ Просодия для разговора</button>
 <button id="expressive" disabled>Живая интонация · проба</button>
+<button id="lively" disabled>Живая интонация +</button>
 <small id="favoriteStatus" role="status"></small></div>
 <label>Ответы<select id="dialogue"><option value="rules">Локальные команды</option><option value="balanced">Balanced · OpenAI + свой TTS</option><option value="premium">Premium Live · OpenAI + Azure</option></select></label>
 <div id="cloud" hidden>
@@ -112,7 +113,7 @@ let sources=new Set(),offset=0,gen=0,t0=0,frames=[],chunk,first,paused=false,sto
 const ranges=[...document.querySelectorAll('input[type=range]')]
 ranges.forEach(r=>{r.oninput=()=>r.nextElementSibling.value=r.value;r.oninput()})
 let voices={},activeVoice='baya'
-const qualityLabels={fast:'Fast Local',balanced:'Balanced',natural:'Natural Local',expressive:'Живая интонация · проба',offline:'Offline'}
+const qualityLabels={fast:'Fast Local',balanced:'Balanced',natural:'Natural Local',expressive:'Живая интонация · проба',lively:'Живая интонация +',offline:'Offline'}
 function controls(){
  let v=voices[$('tts').value],fast=$('quality').value==='fast'
  for(let k of ['contour','focus','pace','emotion','adaptive','intensity']){
@@ -139,6 +140,7 @@ function restore(p){for(let [k,v] of Object.entries(p)){if(k=='adaptive')$(k).ch
 let initial,presets=JSON.parse(localStorage.voiceProfiles||'{}')
 const prosody={pace:105,gap:80,emotion:'дружелюбное',adaptive:true,intensity:.85,focus:.78,contour:.32}
 const favorite={voice:'baya',quality:'natural',profile:prosody}
+$('lively').onclick=()=>selectTake({...favorite,quality:'lively'},false)
 $('expressive').onclick=()=>selectTake({...favorite,quality:'expressive'},false)
 $('favorite').onclick=()=>selectTake(favorite,false)
 function selectTake(p,play){
@@ -202,7 +204,7 @@ ws.onmessage=({data})=>{
  $('listen').disabled=!m.providers.length
  m.emotions.forEach(x=>$('emotion').add(new Option(x)));initial=settings();takes()
  if(!m.focus)$('accentLabel').style.display='none'
- $('expressive').disabled=$('favorite').disabled=!voices.baya.wordFocus
+ $('lively').disabled=$('expressive').disabled=$('favorite').disabled=!voices.baya.wordFocus
  if(!voices.baya.wordFocus)$('favoriteStatus').textContent='Для полной версии установите Vosk'
  if(m.auroraProvider){modeNames.aurora='Aurora AI · локально';$('dialogue').add(new Option(modeNames.aurora,'aurora'),1)}
  if(m.localChat)$('dialogue').add(new Option(modeNames.local,'local'),1)
@@ -211,7 +213,7 @@ ws.onmessage=({data})=>{
  case 'cost':$('bill').textContent='Резерв $'+(m.usedMicros/1e6).toFixed(6)+' из $'+(m.limitMicros/1e6).toFixed(4);break
  case 'route':
  activeVoice=m.provider;$('tts').value=m.provider;choices(m.quality)
- if(voices.baya.wordFocus)$('favoriteStatus').textContent=m.provider==='baya'&&['natural','expressive'].includes(m.quality)&&Object.keys(prosody).every(k=>m.settings?.[k]===prosody[k])?(m.quality==='expressive'?'Живая интонация применена':'Профиль применён'):''
+ if(voices.baya.wordFocus)$('favoriteStatus').textContent=m.provider==='baya'&&['natural','expressive','lively'].includes(m.quality)&&Object.keys(prosody).every(k=>m.settings?.[k]===prosody[k])?(m.quality==='natural'?'Профиль применён':qualityLabels[m.quality]+' · применено'):''
  break
  case 'dropped':$('state').textContent='Пропущено · '+m.reason;break
  case 'synthesis':clearAudio();first=true;t0=performance.now();lastGap=0;$('state').textContent='Синтез';break
@@ -275,7 +277,7 @@ if(!ctx.setSinkId)$('speakerLabel').style.display='none'
 $('speaker').onchange=()=>ctx.setSinkId($('speaker').value).catch(()=>$('warning').textContent='Выход недоступен')
 navigator.mediaDevices.ondevicechange=async()=>{await devices();if(ctx.setSinkId&&!$('speaker').value)ctx.setSinkId('')}
 devices()
-ws.onclose=()=>{$('expressive').disabled=$('favorite').disabled=true;$('favoriteStatus').textContent='';$('key').value=$('speechKey').value='';disable(false);silence();$('state').textContent='Соединение закрыто'}
+ws.onclose=()=>{$('lively').disabled=$('expressive').disabled=$('favorite').disabled=true;$('favoriteStatus').textContent='';$('key').value=$('speechKey').value='';disable(false);silence();$('state').textContent='Соединение закрыто'}
 let held=false
 window.addEventListener('keydown',e=>{if(e.code==='F8'&&!e.repeat&&!recording&&$('mode').value==='ptt'&&!$('listen').disabled){e.preventDefault();held=true;enable()}})
 function release(){if(held){held=false;if(recording)enable();else disable()}}
