@@ -30,7 +30,7 @@ def build(dest, nuget=None):
     ]
     paths += [
         "voice_v1/" + s + ".py"
-        for s in "__init__ desktop server local session conversation tiny chat_host echo gaming game_client nexora_client bridge listen sdk serena routing speech mirror setup_models runtime_check self_check".split()
+        for s in "__init__ desktop server local session conversation tiny chat_host echo gaming game_client nexora_client bridge listen sdk serena routing speech mirror setup_models soak runtime_check self_check".split()
     ]
     paths += [
         "voice_v1/" + n
@@ -41,12 +41,13 @@ def build(dest, nuget=None):
             "API.md",
             "V11.md",
             "V12.md",
+            "V13.md",
             "LICENSES12.md",
         ]
     ]
     for path in paths:
         files[path] = git("show", "HEAD:" + path)
-    files["START_HERE.md"] = files["voice_v1/V12.md"]
+    files["START_HERE.md"] = files["voice_v1/V13.md"]
     files["SHA256SUMS"] = "".join(
         hashlib.sha256(raw).hexdigest() + "  " + name + "\n"
         for name, raw in sorted(files.items())

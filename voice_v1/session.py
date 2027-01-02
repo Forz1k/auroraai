@@ -45,6 +45,11 @@ class Session:
     def __init__(self, host, send):
         self.host, self.send = host, send
         self.conversation = Conversation()
+        factory = getattr(host, "local_provider_factory", None)
+        if factory:
+            self.conversation.engine = factory()
+        self.head = 0
+        self.spec = None
         self.gaming = Gaming()
         self.echo = Reference()
         self.partial = None
@@ -88,12 +93,13 @@ class Session:
         await self.emit(
             "stop",
             reason=why,
-            played=self.played,
+            played=self.played + self.head,
+            partialSamples=self.head,
             lastPhrase=self.last,
             **(self.current.meta() if self.current else {}),
         )
         self.current = None
-        self.played = self.last = 0
+        self.head = self.played = self.last = 0
 
     def _kick(self):
         if self.q and not self.active and not self.closed:
@@ -149,7 +155,7 @@ class Session:
         try:
             while self.q:
                 req = self.current = self.q.pop(0)
-                self.played = self.last = 0
+                self.head = self.played = self.last = 0
                 try:
                     await self.play(req)
                 except Expired:
@@ -158,6 +164,7 @@ class Session:
         except Exception as exc:
             self.gen += 1
             self.pending.clear()
+            self.head = 0
             self.q.clear()
             self.ready.set()
             self.current = None
@@ -184,6 +191,8 @@ class Session:
                 while len(self.pending) >= 2:
                     self.ack.clear()
                     await asyncio.wait_for(self.ack.wait(), 120)
+                if req.answer:
+                    await self.emit("ttsStart")
                 if req.provider == "azure":
                     await self.cloud_phrase(req, phrase, started)
                 else:
@@ -317,6 +326,24 @@ class Session:
         except Exception:
             pass  # A missed speculative prefix must not suppress the final.
 
+    async def clear_spec(self):
+        if self.spec:
+            _, task = self.spec
+            self.spec = None
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def recognize_final(self, name, pcm):
+        try:
+            if self.spec and pcm == self.spec[0]:
+                try:
+                    return await asyncio.wait_for(self.spec[1], 8), True
+                except Exception:
+                    pass
+            return await asyncio.wait_for(self.host.decode(name, pcm), 20), False
+        finally:
+            await self.clear_spec()
+
     async def stop_preview(self):
         if self.partial:
             self.partial.cancel()
@@ -360,6 +387,19 @@ class Session:
                             await self.cancel("interrupt")
                         await self.emit("speechStart")
                     elif pcm:
+                        if kind == "candidate":
+                            await self.clear_spec()
+                            if (
+                                name in ("giga", "zip")
+                                and frames.qsize() <= 2
+                                and len(pcm) < 160000
+                                and (not self.partial or self.partial.done())
+                            ):
+                                self.spec = (
+                                    pcm,
+                                    asyncio.create_task(self.host.decode(name, pcm)),
+                                )
+                            continue
                         if kind == "partial":
                             if (
                                 frames.qsize() <= 4
@@ -370,12 +410,14 @@ class Session:
                                     self.preview(name, pcm, mode)
                                 )
                             continue
+                        await self.emit("endpoint")
                         await self.stop_preview()
                         start = time.monotonic()
-                        text = await asyncio.wait_for(self.host.decode(name, pcm), 20)
+                        text, reused = await self.recognize_final(name, pcm)
                         match = wake(text)
                         await self.emit(
                             "speechEnd",
+                            reused=reused,
                             decodeMs=round((time.monotonic() - start) * 1000),
                         )
                         if not text or (mode == "wake" and not match):
@@ -397,6 +439,7 @@ class Session:
             await self.emit("error", code="ASR_" + type(exc).__name__)
         finally:
             await self.stop_preview()
+            await self.clear_spec()
             self.echo.clear()
             if self.listener is asyncio.current_task():
                 self.listener = self.frames = None
@@ -480,6 +523,19 @@ class Session:
         elif op == "resume":
             self.ready.set()
             await self.emit("resume")
+        elif op == "playhead":
+            if m["generation"] != self.gen:
+                return
+            n = m["samples"]
+            if (
+                not self.pending
+                or next(iter(self.pending)) != m["id"]
+                or type(n) != int
+                or not self.head <= n <= self.pending[m["id"]][0]
+            ):
+                raise ValueError("cursor")
+            self.head = n
+            await self.emit("playhead", id=m["id"], samples=n, played=self.played + n)
         elif op == "played":
             if m["generation"] != self.gen:
                 return
@@ -490,6 +546,7 @@ class Session:
                 self.conversation.heard(text)
             if not self.pending:
                 self.echo.finish()
+            self.head = 0
             self.played += count
             self.last = m["id"]
             self.ack.set()
@@ -551,6 +608,7 @@ class Session:
                 nativeEmotions=False,
                 phonemes=False,
                 cloud=bool(self.conversation.key),
+                auroraProvider=self.conversation.engine is not None,
                 localChat=bool(getattr(self.host, "chat", None)),
                 conversation=self.conversation.mode,
             )
@@ -566,13 +624,21 @@ class Session:
                 quality=self.quality,
                 listening=bool(self.listener),
                 pending=len(self.pending),
-                played=self.played,
+                played=self.played + self.head,
+                partialSamples=self.head,
+                pendingSamples=sum(n for n, _ in self.pending.values()) - self.head,
+                inputQueue=self.frames.qsize() if self.listener else 0,
             )
         else:
             raise ValueError("unknown")
 
     async def close(self):
         self.closed = True
-        self.conversation.setup(dict(mode="rules"), None)
         await self.unlisten()
         await self.cancel("disconnect")
+        self.conversation.setup(dict(mode="rules"), None)
+        if self.conversation.engine:
+            try:
+                await asyncio.wait_for(self.conversation.engine.aclose(), 5)
+            except Exception:
+                pass

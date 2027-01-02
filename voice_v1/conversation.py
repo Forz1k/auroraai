@@ -73,11 +73,14 @@ class Conversation:
         self.region = None
         self.price = 0
         self.turn = 0
+        self.engine = None
 
     def setup(self, m, local):
         mode = m["mode"]
-        if mode not in ("rules", "local", "balanced", "premium"):
+        if mode not in ("rules", "local", "balanced", "premium", "aurora"):
             raise ValueError("mode")
+        if mode == "aurora" and self.engine is None:
+            raise ValueError("unavailable")
         if mode == "local" and local is None:
             raise ValueError("local")
         if mode in ("balanced", "premium"):
@@ -108,6 +111,9 @@ class Conversation:
 
     def heard(self, text):
         # One assistant message per reply. Never include a queued or interrupted tail.
+        if self.mode == "aurora":
+            self.engine.heard(text)
+            return
         if self.history and self.history[-1]["role"] == "assistant":
             last = self.history[-1]
             last["content"] = (last["content"] + " " + text)[-2400:]
@@ -124,6 +130,13 @@ class Conversation:
 
     async def response(self, question, local, emit):
         self.turn += 1
+        await emit("contextStart")
+        if self.mode == "aurora":
+            async with aclosing(self.engine.stream(question)) as stream:
+                async with aclosing(self.segments(stream, emit)) as parts:
+                    async for part in parts:
+                        yield part
+            return
         messages = [
             dict(role="system", content=SYSTEM),
             *self.history,
@@ -148,6 +161,7 @@ class Conversation:
                 model="aurora-local",
                 messages=messages,
                 stream=True,
+                cache_prompt=True,
                 temperature=0.25,
                 max_tokens=108,
                 seed=42,
@@ -163,12 +177,20 @@ class Conversation:
                 max_completion_tokens=256,
                 store=False,
             )
+        async with aclosing(completion(url, key, payload)) as stream:
+            async with aclosing(self.segments(stream, emit)) as parts:
+                async for part in parts:
+                    yield part
+
+    async def segments(self, source, emit):
         queue = asyncio.Queue(64)
 
         async def read_stream():
             start = time.perf_counter()
             size = 0
-            async with aclosing(completion(url, key, payload)) as stream:
+            await emit("llmStart")
+            async with asyncio.timeout(55):
+                stream = source
                 async for part in stream:
                     if not size:
                         await emit(
@@ -208,15 +230,17 @@ class Conversation:
                     match = re.search(r'[.!?…]+(?:[»”"])?(?=\s)', buf)
                     if not match:
                         match = re.compile(r"[,;:](?=\s)").search(
-                            buf, 24 if first else 72
+                            buf, 18 if first else 72
                         )
                     if not match:
                         break
                     first = False
                     chunk, buf = buf[: match.end()].strip(), buf[match.end() :].lstrip()
                     if chunk:
+                        await emit("clause")
                         yield normalize(chunk)
             if buf.strip():
+                await emit("clause")
                 yield normalize(buf.strip())
         finally:
             task.cancel()

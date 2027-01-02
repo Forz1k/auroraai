@@ -62,7 +62,7 @@ class ChatHost:
                         with http.open(self.url + "/health", timeout=0.5) as r:
                             if json.load(r)["status"] == "ok":
                                 time.sleep(0.15)
-                                self.endpoint()
+                                self.warm(http)
                                 return
                     except (URLError, TimeoutError):
                         pass
@@ -71,6 +71,33 @@ class ChatHost:
             except BaseException:
                 self.close()
                 raise
+
+    def warm(self, http):
+        # Prime the common system prefix locally, without user content.
+        from .conversation import SYSTEM
+
+        url, key = self.endpoint()
+        data = json.dumps(
+            dict(
+                model="aurora-local",
+                messages=[
+                    dict(role="system", content=SYSTEM),
+                    dict(role="user", content="Привет."),
+                ],
+                cache_prompt=True,
+                max_tokens=1,
+            )
+        ).encode()
+        with http.open(
+            Request(
+                url,
+                data,
+                {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+            ),
+            timeout=30,
+        ) as r:
+            if not json.load(r).get("choices"):
+                raise RuntimeError("local warmup")
 
     def endpoint(self):
         if self.child.poll() is not None:

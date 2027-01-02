@@ -1,4 +1,4 @@
-name: Aurora Voice V1.2 Windows
+name: Aurora Voice V1.3 Windows
 on:
   push:
     branches: [work/aurora-voice-v11]

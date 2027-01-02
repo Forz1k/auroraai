@@ -5,4 +5,4 @@ from pathlib import Path
 
 # Reuse the repository's existing voice implementation and checked lexicon.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-VERSION = "1.2-qa"
+VERSION = "1.3-qa"

@@ -59,7 +59,10 @@ class Gate:
                 self.audio.extend(chunk)
                 if self.silent >= 15 or len(self.audio) >= 32000 * 18:
                     events.append(("final", self.flush()))
-                elif len(self.audio) % (1024 * 36) == 0:
+                elif self.silent == 6 and not self.ptt:
+                    # Speculate on the unmodified final buffer. Never advance the endpoint.
+                    events.append(("candidate", bytes(self.audio) + bytes(9 * 1024)))
+                elif self.silent == 0 and len(self.audio) % (1024 * 36) == 0:
                     events.append(("partial", bytes(self.audio)))
         return events
 

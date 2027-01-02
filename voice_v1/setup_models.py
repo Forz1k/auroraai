@@ -1,6 +1,6 @@
 """One-time, opt-in downloads into a NEW trusted directory. No executable imports."""
 
-import argparse
+import argparse, json
 import hashlib
 import shutil
 import tarfile
@@ -73,6 +73,14 @@ def main():
                         raise ValueError("oversized")
                     f.write(data)
             unpack(dest, root, digest)
+        index = {}
+        for path in root.rglob("*"):
+            if path.is_file():
+                with path.open("rb") as f:
+                    index[path.relative_to(root).as_posix()] = hashlib.file_digest(
+                        f, "sha256"
+                    ).hexdigest()
+        (root / "integrity.json").write_text(json.dumps(index), encoding="utf8")
         root.rename(args.models)
 
 

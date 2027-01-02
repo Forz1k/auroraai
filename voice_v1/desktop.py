@@ -1,7 +1,7 @@
 """Portable Windows entry point. All dependencies stay inside this directory."""
 
 from pathlib import Path
-import hashlib, sys, subprocess, tempfile, zipfile, os
+import json, platform, time, hashlib, sys, subprocess, tempfile, zipfile, os
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,6 +12,10 @@ BIN_HASH = "52147e47694608f7641dfac9b9fdfb34468107e641e8dffaa35424c1118116cd"
 
 
 def checked(url, dest, digest, maximum):
+    if dest.is_file():
+        with dest.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() == digest:
+                return
     sha = hashlib.sha256()
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         partial = Path(tmp) / "download"
@@ -59,8 +63,7 @@ def tiny():
 def llm():
     from .chat_host import MODEL_SHA, MODEL_URL
 
-    if not (MODEL / "dialogue.gguf").exists():
-        checked(MODEL_URL, MODEL / "dialogue.gguf", MODEL_SHA, 510000000)
+    checked(MODEL_URL, MODEL / "dialogue.gguf", MODEL_SHA, 510000000)
     if not (MODEL / "llama").is_dir():
         with tempfile.TemporaryDirectory(dir=MODEL) as tmp:
             archive = Path(tmp) / "llama.zip"
@@ -70,7 +73,12 @@ def llm():
                 z.extractall(child)
             if not list(child.rglob("llama-server.exe")):
                 raise ValueError("executable")
+            (child / "integrity.json").write_text(
+                json.dumps(inventory(child)), encoding="utf8"
+            )
             child.rename(MODEL / "llama")
+    if not valid(MODEL / "llama"):
+        raise RuntimeError("llama integrity")
 
 
 def prepare():
@@ -101,7 +109,79 @@ def verify():
         raise RuntimeError("Re-extract original archive: " + str(bad[:3]))
 
 
+def inventory(root):
+    data = {}
+    for p in root.rglob("*"):
+        if p.is_file() and p.name != "integrity.json":
+            with p.open("rb") as f:
+                data[p.relative_to(root).as_posix()] = hashlib.file_digest(
+                    f, "sha256"
+                ).hexdigest()
+    return data
+
+
+def valid(root):
+    try:
+        digest = json.loads((root / "integrity.json").read_text(encoding="utf8"))
+        if root == MODEL:
+            if not digest or not all(
+                any(k.startswith(prefix) for k in digest)
+                for prefix in [
+                    "v5_6_ru.pt",
+                    "vosk-",
+                    "sherpa-onnx-nemo",
+                    "sherpa-onnx-zipformer",
+                ]
+            ):
+                return False
+            for name, sha in digest.items():
+                p = (root / name).resolve()
+                if not p.is_relative_to(root.resolve()):
+                    return False
+                with p.open("rb") as f:
+                    if hashlib.file_digest(f, "sha256").hexdigest() != sha:
+                        return False
+            return True
+        return bool(digest) and inventory(root) == digest
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def dialogue_ok():
+    from .chat_host import MODEL_SHA
+
+    try:
+        with (MODEL / "dialogue.gguf").open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest() == MODEL_SHA
+    except OSError:
+        return False
+
+
 def diagnostics():
+    data = dict(
+        os=platform.system(),
+        version=platform.release(),
+        python=platform.python_version(),
+        models=valid(MODEL),
+        dialogueVerified=dialogue_ok(),
+        tinyInstalled=(MODEL / "tiny/.ok").exists(),
+        llamaVerified=valid(MODEL / "llama"),
+        sdk=False,
+    )
+    try:
+        execute("-m", "pip", "check")
+        if not data["models"]:
+            raise RuntimeError("models")
+        check_sdk()
+        data["sdk"] = True
+    finally:
+        (ROOT / "diagnostics.json").write_text(
+            json.dumps(data, indent=2), encoding="utf8"
+        )
+        print("Отчёт сохранён в diagnostics.json")
+
+
+def check_sdk():
     from .local import MODELS
     from voice_a import MODEL_SHA
 
@@ -117,6 +197,8 @@ def studio(chat=False, trial=False):
     if (MODEL / "tiny/.ok").is_file():
         opts.append("--tiny")
     if chat:
+        if not valid(MODEL / "llama"):
+            raise RuntimeError("llama integrity")
         opts += ["--local-chat", next((MODEL / "llama").rglob("llama-server.exe"))]
     if trial:
         opts += ["--self-check"]
@@ -143,6 +225,17 @@ def main():
         if input("Для личной некоммерческой проверки введите YES > ").strip() != "YES":
             return
         prepare()
+    if not valid(MODEL) or ((MODEL / "llama").exists() and not valid(MODEL / "llama")):
+        print(
+            "Нарушена целостность моделей. Старую папку сохраним рядом. Нужен интернет."
+        )
+        if (
+            input("Повторить установку для личного некоммерческого теста? YES > ")
+            != "YES"
+        ):
+            return
+        MODEL.rename(ROOT / ("backup-" + str(time.time_ns())))
+        prepare()
     print("1  Студия · локальные команды и настройка API")
     print("2  Студия · локальный диалог с Qwen 0.5B")
     print("3  Диагностика SDK без микрофона")
@@ -154,7 +247,7 @@ def main():
     if choice == "4":
         if input("Загрузить Tiny Voca RU и зависимости? YES > ") == "YES":
             tiny()
-    if choice == "2" and not (MODEL / "llama").exists():
+    if choice == "2" and (not (MODEL / "llama").exists() or not dialogue_ok()):
         if (
             input("Загрузить llama.cpp и Qwen2.5 0.5B Q4 (около 550 МБ)? YES > ")
             != "YES"
@@ -169,5 +262,12 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except Exception as e:
+        print(
+            "Ошибка",
+            type(e).__name__,
+            "Проверьте сеть и место. Повторите запуск Aurora.cmd. Для проверки выберите 3.",
+        )
+        sys.exit(1)
     except KeyboardInterrupt:
         pass

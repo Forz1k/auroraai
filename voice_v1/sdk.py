@@ -49,6 +49,15 @@ class Client:
                 self.spoken = (self.spoken + [data["text"]])[-8:]
             yield data
 
+    async def playhead(self, phrase, device_samples):
+        """Actual per-phrase mono frames consumed at 48 kHz, excluding queued audio."""
+        await self.command(
+            "playhead",
+            id=phrase["id"],
+            generation=phrase["generation"],
+            samples=device_samples,
+        )
+
     async def played(self, boundary):
         await self.command(
             "played", id=boundary["id"], generation=boundary["generation"]
